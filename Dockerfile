@@ -1,25 +1,26 @@
-# Base tag: v0.23.4 (2026-11-23; registry publish 2026-11-24T08:17Z) -- the patch rollup over
-# v0.23.3: 1,122 non-merge commits / 1,316 files (+96,873/-6,703), 229 merged PRs and 281
-# closed issues (measured at 8fc03744473). Upstream again ships a stub release and defers the
-# curated notes to v0.24.0, so the drift check further down -- not the release text -- gates
-# this bump. The notes name only client/infra work (Desktop streaming, gateway migration,
-# plugin config, dashboard auth, skill-index description width, new models/catalog entries);
-# none removes a patch target; the real-apply below confirms all 16 still apply.
-# `nousresearch/hermes-agent:v0.23.4` multi-arch index digest
-# sha256:ef0650d523ee1b5ab32c779acabc446d9936869a9932591553688a62bcf0c42f (read back from the
-# registry over the Docker Hub manifest API: pull token -> HEAD /v2/.../manifests/v0.23.4 with
+# Base tag: v0.23.5 (released 2026-11-28T03:20Z) -- the patch rollup over v0.23.4: 1,262
+# non-merge commits / 1,146 files (+57,989/-5,346), 338 merged PRs and 92 closed issues
+# (measured at a428f5344f77). Upstream again ships a stub release and defers the curated notes
+# to v0.24.0, so the drift check below -- not the release text -- gates this bump. The notes
+# name only client/infra work (OSC 7577 program resume, background idle compaction on every
+# route, read_file negative offset, plugin OAuth redirect pinning, Solstice Interactions API,
+# new plugin surfaces, dashboard/profile-rename fixes); none removes or re-implements a patch
+# target. The real-apply below confirms all 18 still apply.
+# `nousresearch/hermes-agent:v0.23.5` multi-arch index digest
+# sha256:bc79a80fc9cb97521f4380c5d5b2ad88e2469e50fc1d5027339bbb42cc206854 (read back from the
+# registry over the Docker Hub manifest API: pull token -> HEAD /v2/.../manifests/v0.23.5 with
 # the manifest.list accept header -> docker-content-digest), so this pin and the promoted
-# release image cannot drift apart. v0.23.3's index digest was sha256:3e9fe4c6...; the same
+# release image cannot drift apart. v0.23.4's index digest was sha256:ef0650d5...; the same
 # read-back is the cheapest way to re-verify a bump.
 #
 # Base runtime, read from pm/lock.json of the tagged tree: python 3.14.9 (build 20261021),
-# node v26.12.1, npm 12.2.2, uv 0.13.5, pnpm 12.15.0 -- IDENTICAL to v0.23.3 (pm/lock.json is
+# node v26.12.1, npm 12.2.2, uv 0.13.5, pnpm 12.15.0 -- IDENTICAL to v0.23.4 (pm/lock.json is
 # byte-identical across the two tags). The base Dockerfile is BYTE-IDENTICAL too, so no
 # build-only hunk needs re-derivation and the two tool venvs below are untouched.
 # [tool.uv] exclude-newer is STILL "3 days", so the /tmp installs below still bypass it.
 # SQLITE_AUTOCONF_VERSION is STILL 3530400, so the sqlite CLI pin below is untouched.
 
-ARG HERMES_AGENT_VERSION=v0.23.4
+ARG HERMES_AGENT_VERSION=v0.23.5
 ARG HERMES_OFFICE_VERSION=${HERMES_AGENT_VERSION}
 FROM nousresearch/hermes-agent:${HERMES_AGENT_VERSION}
 
@@ -29,7 +30,7 @@ ARG OFFICECLI_ASSET=officecli-linux-x64
 ARG OFFICECLI_REPO=iOfficeAI/OfficeCli
 ARG PPT_MASTER_VERSION=v6.10.0
 ARG PPT_MASTER_ARCHIVE_URL=https://github.com/hugohe3/ppt-master/archive/refs/tags/${PPT_MASTER_VERSION}.tar.gz
-ARG DOCLING_VERSION=2.152.0
+ARG DOCLING_VERSION=2.154.0
 ARG TORCH_CPU_WHL=https://download.pytorch.org/whl/cpu/torch-2.14.1%2Bcpu-cp313-cp313-manylinux_2_28_x86_64.whl#sha256=331fa474e26e428e2e6af1143b2fdab19cee492d7d21897b8899ce1c14755662
 ARG TORCHVISION_CPU_WHL=https://download.pytorch.org/whl/cpu/torchvision-0.29.1%2Bcpu-cp313-cp313-manylinux_2_28_x86_64.whl#sha256=7b27accfa545169ad070efb8a6679b25d63acc8513bbc0c05937c3ce94c13ea5
 ARG PDFCPU_VERSION=0.16.4
@@ -61,8 +62,8 @@ ARG CLAWMEM_VERSION=0.43.8
 ARG RTK_VERSION=v1.1.0
 ARG RTK_ASSET=rtk-oss-x86_64-unknown-linux-musl.tar.gz
 ARG RTK_ASSET_SHA256=4dec94a64035e08189ae82fd5408fe4ae9ae27a665fc07e3e3ec3c4c2d8e8a3e
-ARG GH_VERSION=v2.105.0
-ARG GH_ASSET=gh_2.105.0_linux_amd64.tar.gz
+ARG GH_VERSION=v2.106.0
+ARG GH_ASSET=gh_2.106.0_linux_amd64.tar.gz
 ARG GH_ASSET_URL=https://github.com/cli/cli/releases/download/${GH_VERSION}/${GH_ASSET}
 # Official sqlite3 CLI matching the base image's bundled libsqlite3 3.53.4 in
 # /usr/local/lib. Debian's /usr/bin/sqlite3 (compiled against 3.46.1) resolves
@@ -260,6 +261,15 @@ RUN uv pip install --python /opt/hermes/.venv/bin/python --no-cache-dir \
 # full context in the regenerated diff. The other ten applied fuzz 0 unchanged (offsets only:
 # 011 +28/+7/+11x3/+56x6, 014 +69, 015 +1/+1/+2, 018 +64/+31, 032 +25, 035 +1/+1/+5,
 # 036 +1/+21, 038 +37x2; 007 and 016 emitted no offset line at all).
+# As of v0.23.5 (2026-11-28) the roster is 18 patches: this bump RETIRED NOTHING and needed
+# ZERO RE-ANCHORS. All 18 applied at offset 0 / fuzz 0 in lexicographic order on a pristine
+# v0.23.5 tarball; all 24 target files py_compile clean, zero .rej/.orig. Upstream changed 10 of
+# the 24 targets between the tags (auxiliary_client, chat_completion_helpers, the checkpoints
+# manager, title_generator, cron/scheduler, gateway/run_startup+session+session_lifecycle,
+# config_defaults, pm/packages) and every change landed outside the patched hunks (Gemini
+# transport split, checkpoint git resolver, held-route bookkeeping, uv-cache seeding). No cited
+# PR moved: #77100/#85713/#138896/#99680 remain CLOSED-unmerged and #133799/#146765/#109061
+# OPEN; marker greps still find none of the patches' mechanisms in the pristine tree.
 # As of v0.23.4 (2026-11-24) the roster is 16 patches: this bump RETIRED NOTHING and needed
 # ZERO RE-ANCHORS. All 16 applied fuzz 0 on a pristine v0.23.4 tree. Upstream changed only four
 # of the patch-target files (cron/scheduler.py run_job restructure, gateway/run_startup.py status
@@ -970,6 +980,30 @@ RUN uv pip install --python /opt/hermes/.venv/bin/python --no-cache-dir \
 #   v2.103.3. UNCHANGED on purpose: bun 1.4.4 (latest), clawmem 0.43.5 (latest), rtk-hermes 1.2.3
 #   (latest) and the sqlite CLI pin at 3530400 (SQLITE_AUTOCONF_VERSION is still 3530400 in the
 #   v0.22.7 base Dockerfile).
+#
+# 2026-11-30 sweep (v0.23.4 -> v0.23.5; docker index digest sha256:bc79a80f...): roster stays at
+#   18. ZERO RETIRE, ZERO RE-ANCHORS. Evidence:
+#   (a) real-apply on a pristine v0.23.5 tarball in lexicographic order -> 18/18 rc=0, offset 0,
+#       fuzz 0, zero .rej/.orig; all 24 target files py_compile clean (runtime venv 3.14.9).
+#   (b) upstream diff over the 24 patch-target files touched only ten, all outside the patched
+#       hunks: agent/auxiliary_client.py + agent/chat_completion_helpers.py (Gemini transport
+#       moved to provider profiles), agent/checkpoints/manager.py (resolve_usable_git),
+#       agent/title_generator.py (finish_reason=length warning), cron/scheduler.py (skipped
+#       delivery targets), gateway/run_startup.py + session.py + session_lifecycle.py
+#       (held-route bookkeeping, catalog-platform recovery), hermes_cli/config_defaults.py
+#       (comment/program_resume keys), pm/packages.py (uv-cache seeding). Marker greps found no
+#       equivalent implementation for any patch.
+#   (c) ancestry re-check: cited PRs unchanged -- #77100/#99680/#85713/#138896 CLOSED-not-merged,
+#       #133799/#146765/#109061 OPEN -- so nothing is superseded by another commit.
+#   (d) config schema unchanged: hermes_cli/config_migrations.py is identical between tags and
+#       the ladder still ends at step 54; no config-migration work for this bump.
+#   (e) ClawMem stays 0.43.8 (npm latest): all six patches apply fuzz 0, no re-anchor.
+#   (f) components: docling 2.152.0 -> 2.154.0 (2026-11-24/25 patch releases: iWork table
+#       cells, .msg NUL/Exchange fixes, optional Tesseract DPI; docling-slim[standard] still
+#       wants torch>=2.2.2,<3 and torchvision<1, so 2.14.1+cpu / 0.29.1+cpu stay); gh v2.105.0
+#       -> v2.106.0 (asset gh_2.106.0_linux_amd64.tar.gz returns 200). UNCHANGED on purpose:
+#       officecli v1.0.163, ppt-master v6.10.0, pdfcpu 0.16.4, bun 1.4.5, clawmem 0.43.8, rtk
+#       v1.1.0 (v1.2.x musl still SIGILLs on this no-AVX host) and the sqlite CLI pin 3530400.
 #
 # 2026-11-24 sweep (v0.23.3 -> v0.23.4; docker index digest sha256:ef0650d5...): roster stays at
 #   16. ZERO RETIRE, ZERO RE-ANCHORS. Evidence:
