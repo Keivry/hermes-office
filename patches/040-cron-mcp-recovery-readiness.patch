@@ -1,3 +1,7 @@
+# RE-ANCHORED 2026-12-02 for v0.23.6: upstream split `tools/mcp_tool*.py` into the `tools/mcp/`
+# package, so the new module's imports read `tools.mcp.{common,config,discovery,registration,scope}`
+# (origin state via `tools.mcp.common._core`) and the scheduler.py context uses
+# `tools.mcp.discovery`. Logic unchanged; retire condition still #146765.
 # 040 = upstream PR (OPEN) #146765 "fix(cron): wait for MCP recovery before snapshotting
 #   scheduled tools" -- vendored ahead of the merge. Upstream repo:
 #   NousResearch/hermes-agent, branch fix/cron-mcp-startup-readiness.
@@ -39,13 +43,13 @@
 # NOTE: the number is the next one in THIS roster, independent of patches/clawmem/040.
 
 diff --git a/cron/scheduler.py b/cron/scheduler.py
-index 70046c33eeb44..ad42adbe71b5e 100644
+index 9b99dc98..bdae836d 100644
 --- a/cron/scheduler.py
 +++ b/cron/scheduler.py
-@@ -1856,7 +1856,10 @@ def _init_cron_mcp_tools(job_id: str) -> None:
+@@ -1771,7 +1771,10 @@ def _init_cron_mcp_tools(job_id: str) -> None:
          # already-connected servers inside register_mcp_servers(). Non-fatal on failure: a broken MCP server
          # shouldn't kill an otherwise-working cron job. See #4219.
-         from tools.mcp_tool_discovery import discover_mcp_tools
+         from tools.mcp.discovery import discover_mcp_tools
 -        _mcp_tools = discover_mcp_tools()
 +        from cron.scheduler_mcp import wait_for_recovery
 +        deadline = time.monotonic() + 15.0
@@ -56,7 +60,7 @@ index 70046c33eeb44..ad42adbe71b5e 100644
      except Exception as _mcp_exc:
 diff --git a/cron/scheduler_mcp.py b/cron/scheduler_mcp.py
 new file mode 100644
-index 0000000000000..0e62e831ef918
+index 00000000..7f6601e8
 --- /dev/null
 +++ b/cron/scheduler_mcp.py
 @@ -0,0 +1,73 @@
@@ -69,7 +73,7 @@ index 0000000000000..0e62e831ef918
 +
 +
 +def _registered_and_ready(name, server, config):
-+    from tools.mcp_tool_registration import _make_tool_filter
++    from tools.mcp.registration import _make_tool_filter
 +    from tools.registry import registry
 +
 +    # A session is published before tools/list finishes; ready alone can also
@@ -95,11 +99,11 @@ index 0000000000000..0e62e831ef918
 +    All eligible servers share the caller's deadline, including time already
 +    spent in discovery. Cold discovery retains its existing independent bounds.
 +    """
-+    from tools import mcp_tool as core
-+    from tools.mcp_tool_common import mcp_server_enabled
-+    from tools.mcp_tool_discovery import _config, _owner_secret_scope
-+    from tools.mcp_tool_registration import _existing_tool_names
-+    from tools.mcp_tool_scope import _resolve_server_key
++    from tools.mcp.common import _core as core, mcp_server_enabled
++    from tools.mcp import config as _config
++    from tools.mcp.discovery import _owner_secret_scope
++    from tools.mcp.registration import _existing_tool_names
++    from tools.mcp.scope import _resolve_server_key
 +
 +    with _owner_secret_scope():
 +        configured = _config._load_mcp_config() or {}

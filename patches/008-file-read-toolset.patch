@@ -1,8 +1,11 @@
+# RE-ANCHORED 2026-12-02 for v0.23.6: `toolsets.py` moved to `tools/toolsets.py` (CONFIGURABLE_TOOLSETS
+# lives there too now), so the two registry hunks target that file; `hermes_cli/tools_config.py` is
+# no longer touched (it imports the list from tools.toolsets). Logic unchanged.
 diff --git a/hermes_cli/setup_quick.py b/hermes_cli/setup_quick.py
-index 0cb0170..ed6cc01 100644
+index cdcf127a..ca4cc248 100644
 --- a/hermes_cli/setup_quick.py
 +++ b/hermes_cli/setup_quick.py
-@@ -233,7 +233,21 @@ def _blank_slate_minimal_toolsets(config: dict):
+@@ -284,7 +284,21 @@ def _blank_slate_minimal_toolsets(config: dict):
                  if tools and any(tools <= cts for cts in configurable_tool_sets):
                      continue  # subset of a checklist toolset — the superset's entry already covers it (#134593)
              all_keys.add(k)
@@ -25,23 +28,11 @@ index 0cb0170..ed6cc01 100644
          if disabled:
              config.setdefault("agent", {})["disabled_toolsets"] = disabled
      except Exception as exc:
-diff --git a/hermes_cli/tools_config.py b/hermes_cli/tools_config.py
-index 0370a4b..79cf6b7 100644
---- a/hermes_cli/tools_config.py
-+++ b/hermes_cli/tools_config.py
-@@ -69,6 +69,7 @@ CONFIGURABLE_TOOLSETS = [
-     ("browser",         "🌐 Browser Automation",       "navigate, click, type, scroll"),
-     ("terminal",        "💻 Terminal & Processes",      "terminal, process"),
-     ("file",            "📁 File Operations",           "read, write, patch, search"),
-+    ("file_read",       "📖 File Read-Only",             "read_file, search_files (no write/patch)"),
-     ("code_execution",  "⚡ Code Execution",            "execute_code"),
-     ("vision",          "👁️  Vision / Image Analysis",  "vision_analyze"),
-     ("video",           "🎬 Video Analysis",            "video_analyze (requires video-capable model)"),
-diff --git a/toolsets.py b/toolsets.py
-index 6b235a2..d1d7dcb 100644
---- a/toolsets.py
-+++ b/toolsets.py
-@@ -121,6 +121,11 @@ TOOLSETS = {
+diff --git a/tools/toolsets.py b/tools/toolsets.py
+index 772bf04e..27a7251d 100644
+--- a/tools/toolsets.py
++++ b/tools/toolsets.py
+@@ -140,6 +140,11 @@ TOOLSETS = {
          "search (content + files)",
          ["read_file", "write_file", "patch", "search_files"],
      ),
@@ -53,3 +44,11 @@ index 6b235a2..d1d7dcb 100644
      "tts": _ts("Text-to-speech: convert text to audio with Edge TTS (free), ElevenLabs, OpenAI, or xAI", ["text_to_speech"]),
      "todo": _ts("Task planning and tracking for multi-step work", ["todo_list"]),
      "memory": _ts("Persistent memory across sessions (personal notes + user profile)", ["memory"]),
+@@ -652,6 +657,7 @@ CONFIGURABLE_TOOLSETS = [
+     ("browser",         "🌐 Browser Automation",       "navigate, click, type, scroll"),
+     ("terminal",        "💻 Terminal & Processes",      "terminal, process"),
+     ("file",            "📁 File Operations",           "read, write, patch, search"),
++    ("file_read",       "📖 File Read-Only",             "read_file, search_files (no write/patch)"),
+     ("code_execution",  "⚡ Code Execution",            "execute_code"),
+     ("vision",          "👁️  Vision / Image Analysis",  "vision_analyze"),
+     ("video",           "🎬 Video Analysis",            "video_analyze (requires video-capable model)"),

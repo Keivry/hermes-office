@@ -1,3 +1,5 @@
+# RE-ANCHORED 2026-12-02 for v0.23.6: same `tools/mcp/` package move as 040; imports updated,
+# logic unchanged. Depends on 040 as before.
 # 041 = deployment-local follow-up to 040 (not an upstream PR). DEPENDS ON 040: it applies the
 #   second half of a two-part fix on the same file (cron/scheduler_mcp.py), so it must sort after
 #   040 -- which it does, lexicographically, and the ordering convention here already has a
@@ -39,10 +41,13 @@
 #   #140429 cover that ground).
 
 diff --git a/cron/scheduler.py b/cron/scheduler.py
-@@ -1836,10 +1836,10 @@
+index bdae836d..ef22e1a8 100644
+--- a/cron/scheduler.py
++++ b/cron/scheduler.py
+@@ -1771,10 +1771,10 @@ def _init_cron_mcp_tools(job_id: str) -> None:
          # already-connected servers inside register_mcp_servers(). Non-fatal on failure: a broken MCP server
          # shouldn't kill an otherwise-working cron job. See #4219.
-         from tools.mcp_tool_discovery import discover_mcp_tools
+         from tools.mcp.discovery import discover_mcp_tools
 -        from cron.scheduler_mcp import wait_for_recovery
 +        from cron.scheduler_mcp import revive_and_wait
          deadline = time.monotonic() + 15.0
@@ -53,7 +58,10 @@ diff --git a/cron/scheduler.py b/cron/scheduler.py
              logger.info("Job '%s': %d MCP tool(s) available", job_id, len(_mcp_tools))
      except Exception as _mcp_exc:
 diff --git a/cron/scheduler_mcp.py b/cron/scheduler_mcp.py
-@@ -71,3 +71,137 @@
+index 7f6601e8..b6fc40e9 100644
+--- a/cron/scheduler_mcp.py
++++ b/cron/scheduler_mcp.py
+@@ -71,3 +71,137 @@ def wait_for_recovery(deadline: float, job_id: str) -> list[str]:
          )
      # Another discovery could wake a transport again. Selection stays with the agent.
      return _existing_tool_names()
@@ -61,8 +69,8 @@ diff --git a/cron/scheduler_mcp.py b/cron/scheduler_mcp.py
 +
 +def _log_scope_state(job_id: str, configured: dict) -> None:
 +    """Name what this run's scope can actually see; the old path logged nothing on zero tools."""
-+    from tools import mcp_tool as core
-+    from tools.mcp_tool_discovery import mcp_servers_not_connected
++    from tools.mcp.common import _core as core
++    from tools.mcp.discovery import mcp_servers_not_connected
 +
 +    logger.info(
 +        "Job '%s': MCP scope=%s configured=%d (%s) not_connected=%s",
@@ -81,14 +89,14 @@ diff --git a/cron/scheduler_mcp.py b/cron/scheduler_mcp.py
 +    server to be marked ``lazy``, so a scheduled run can spawn a server the process never
 +    connected — the case a gateway-scope registration never covers.
 +    """
-+    from tools import mcp_tool as core
-+    from tools import mcp_tool_loop as _loop
-+    from tools.mcp_tool_discovery import (
++    from tools.mcp.common import _core as core
++    from tools.mcp import loop as _loop
++    from tools.mcp.discovery import (
 +        _discover_and_register_server,
 +        _note_connect_failure,
 +        _note_connect_success,
 +    )
-+    from tools.mcp_tool_scope import _resolve_server_key
++    from tools.mcp.scope import _resolve_server_key
 +
 +    key = _resolve_server_key(name)
 +    with core._lock:
@@ -113,10 +121,10 @@ diff --git a/cron/scheduler_mcp.py b/cron/scheduler_mcp.py
 +
 +def _revive_one(name: str, config: dict, deadline: float, job_id: str) -> str:
 +    """Bring one configured server back for this run; returns the outcome for the log line."""
-+    from tools import mcp_tool as core
-+    from tools.mcp_tool_discovery import _connect_cooldown_active, _request_lazy_reconnect
-+    from tools.mcp_tool_registration import register_connected_into_current_scope
-+    from tools.mcp_tool_scope import _resolve_server_key
++    from tools.mcp.common import _core as core
++    from tools.mcp.discovery import _connect_cooldown_active, _request_lazy_reconnect
++    from tools.mcp.registration import register_connected_into_current_scope
++    from tools.mcp.scope import _resolve_server_key
 +
 +    key = _resolve_server_key(name)
 +    with core._lock:
@@ -154,9 +162,9 @@ diff --git a/cron/scheduler_mcp.py b/cron/scheduler_mcp.py
 +    leaves a log line naming the scope and what it could not revive.
 +    """
 +    configured_all, ready = {}, set()
-+    from tools import mcp_tool as core
-+    from tools.mcp_tool_common import mcp_server_enabled
-+    from tools.mcp_tool_discovery import _config, _owner_secret_scope, mcp_servers_ready
++    from tools.mcp.common import _core as core, mcp_server_enabled
++    from tools.mcp import config as _config
++    from tools.mcp.discovery import _owner_secret_scope, mcp_servers_ready
 +
 +    if not core._ensure_mcp_sdk():
 +        logger.warning("Job '%s': MCP SDK unavailable in this process; scheduled MCP tools stay off", job_id)

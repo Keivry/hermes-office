@@ -1,3 +1,5 @@
+# RE-ANCHORED 2026-12-02 for v0.23.6: context regenerated from a clean applied tree (Matrix adapter
+# drift around the reaction hook). Logic unchanged.
 # 035-matrix-reaction-hook-forwarding.patch
 #
 # Local patch — NOT an upstream PR. Checked 2026-10-12 against upstream main
@@ -57,11 +59,12 @@
 # Re-anchor on a base bump: the patch is two insertions (the add_event_handler block in _connect,
 # the tail of _on_reaction) plus one new method pair anchored on `_claim_reaction_prompt`. If those
 # anchors move, re-anchor; drop it only if upstream starts forwarding reactions itself.
+
 diff --git a/plugins/platforms/matrix/adapter.py b/plugins/platforms/matrix/adapter.py
-index 69d1b09e..ba689fbe 100644
+index 70bd507d..49e63bce 100644
 --- a/plugins/platforms/matrix/adapter.py
 +++ b/plugins/platforms/matrix/adapter.py
-@@ -426,6 +426,19 @@ _MATRIX_MEDIA_FILENAME_EXTS = frozenset({
+@@ -336,6 +336,19 @@ _MATRIX_MEDIA_FILENAME_EXTS = frozenset({
  _MATRIX_MODEL_PICKER_REACTIONS = tuple(f"{d}\ufe0f\u20e3" for d in "123456789") + ("\U0001f51f",)
  _MATRIX_CHOICE_PICKER_REACTIONS = _MATRIX_MODEL_PICKER_REACTIONS + ("\U0001f170\ufe0f", "\U0001f171\ufe0f")
  
@@ -81,7 +84,7 @@ index 69d1b09e..ba689fbe 100644
  def _looks_like_matrix_image_filename(text: str) -> bool:
      """True when an m.image body is just the uploaded filename (no caption) — not user text."""
      return _looks_like_transport_filename(text, "image/", _MATRIX_IMAGE_FILENAME_EXTS)
-@@ -1337,6 +1350,9 @@ class MatrixAdapter(BasePlatformAdapter):
+@@ -1179,6 +1192,9 @@ class MatrixAdapter(BasePlatformAdapter):
          client.add_dispatcher(MembershipEventDispatcher)  # without this INVITE never fires
          client.add_event_handler(EventType.ROOM_MESSAGE, self._on_room_message, wait_sync=True)
          client.add_event_handler(EventType.REACTION, self._on_reaction, wait_sync=True)
@@ -90,8 +93,8 @@ index 69d1b09e..ba689fbe 100644
 +        )
          client.add_event_handler(IntEvt.INVITE, self._on_invite, wait_sync=True)
          self._startup_ts = time.time()
-         self._reset_clock_skew_detector()  # a reconnect after an NTP fix starts clean
-@@ -2509,6 +2525,94 @@ class MatrixAdapter(BasePlatformAdapter):
+         self._catch_up.start_connect()  # disconnect() above flushed any open window; count only this connect
+@@ -2357,6 +2373,94 @@ class MatrixAdapter(BasePlatformAdapter):
                          self._handle_choice_picker_reaction):
              if await handler(room_id, reacts_to, key, sender):
                  return

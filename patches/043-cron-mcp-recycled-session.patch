@@ -1,3 +1,5 @@
+# RE-ANCHORED 2026-12-02 for v0.23.6: the registration hunk now targets `tools/mcp/registration.py`
+# and the scheduler_mcp hunks ride on 040/041's re-anchored module. Logic unchanged.
 # 043 = deployment-local fix for the nightly "no MCP tool registered" cron tick.
 #   Not upstream (yet): the stripping predicate below looks like an upstream regression
 #   introduced with the per-scope MCP overlay; file an upstream issue before retiring.
@@ -38,21 +40,11 @@
 # Runtime files only: cron/scheduler_mcp.py, tools/mcp_tool_registration.py
 # Retire when the upstream fix lands and HERMES_AGENT_VERSION is bumped.
 
---- a/tools/mcp_tool_registration.py
-+++ b/tools/mcp_tool_registration.py
-@@ -587,7 +587,8 @@
-             config = judged[name]
-             cross_profile = _key_scope(key) != scope
-             if (config is None or not mcp_server_enabled(config) or server is None
--                    or getattr(server, "session", None) is None
-+                    or (getattr(server, "session", None) is None
-+                        and not server._is_recycled_stdio())
-                     or not _same_server_route(server, config, cross_profile=cross_profile,
-                                               resolved_identity=resolved_ids.get(name))):
-                 stale.append(key)
+diff --git a/cron/scheduler_mcp.py b/cron/scheduler_mcp.py
+index b6fc40e9..151bbbc0 100644
 --- a/cron/scheduler_mcp.py
 +++ b/cron/scheduler_mcp.py
-@@ -125,6 +125,27 @@
+@@ -125,6 +125,27 @@ def _connect_now(name: str, config: dict, deadline: float, job_id: str) -> str:
      return "connected"
  
  
@@ -67,7 +59,7 @@
 +    False without touching the registry.
 +    """
 +    from tools.registry import registry
-+    from tools.mcp_tool_registration import _register_server_tools
++    from tools.mcp.registration import _register_server_tools
 +
 +    names = list(getattr(server, "_registered_tool_names", []) or ())
 +    if names and all(registry.get_entry(tool_name) is not None for tool_name in names):
@@ -79,8 +71,8 @@
 +
  def _revive_one(name: str, config: dict, deadline: float, job_id: str) -> str:
      """Bring one configured server back for this run; returns the outcome for the log line."""
-     from tools import mcp_tool as core
-@@ -142,12 +163,16 @@
+     from tools.mcp.common import _core as core
+@@ -142,12 +163,16 @@ def _revive_one(name: str, config: dict, deadline: float, job_id: str) -> str:
          if server._park_reason and "permanent" in server._park_reason:
              return "parked(permanent)"
          if server.session is not None:
@@ -100,12 +92,12 @@
          if server._task is not None and not server._task.done():
              return "recovering"
      healed = register_connected_into_current_scope({name: config})
-@@ -184,7 +209,18 @@
+@@ -184,7 +209,18 @@ def revive_and_wait(deadline: float, job_id: str) -> list[str]:
              "Job '%s': MCP config resolves to zero enabled servers under this run's scope (%s); "
              "scheduled MCP tools stay off", job_id, core._mcp_registry_scope())
          return []
 -    ready = set(mcp_servers_ready())
-+    from tools.mcp_tool_scope import _resolve_server_key
++    from tools.mcp.scope import _resolve_server_key
 +
 +    # ``mcp_servers_ready`` only proves a server object exists for the scope; a recycled stdio
 +    # session or a dropped registry overlay also passes it. Gate on the same dispatchable-state
@@ -120,3 +112,17 @@
      for name in sorted(configured):
          if name in ready:
              continue
+diff --git a/tools/mcp/registration.py b/tools/mcp/registration.py
+index ee106cbc..6acb8097 100644
+--- a/tools/mcp/registration.py
++++ b/tools/mcp/registration.py
+@@ -609,7 +609,8 @@ def _register_connected_into_current_scope(servers: dict) -> int:
+             config = judged[name]
+             cross_profile = _key_scope(key) != scope
+             if (config is None or not mcp_server_enabled(config) or server is None
+-                    or getattr(server, "session", None) is None
++                    or (getattr(server, "session", None) is None
++                        and not server._is_recycled_stdio())
+                     or not _same_server_route(server, config, cross_profile=cross_profile,
+                                               resolved_identity=resolved_ids.get(name))):
+                 stale.append(key)

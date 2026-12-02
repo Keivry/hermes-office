@@ -29,7 +29,7 @@ This repository reuses the same GitHub Actions build/publish pattern as `Keivry/
 - Python virtual environment created at `/opt/tools/ppt-master/.venv`
 - Dependencies installed from `requirements.txt`
 - `libcairo2-dev` + `pkg-config` are included because the current `svglib` dependency chain may pull `rlpycairo` / `pycairo` during install
-- Current pinned version in `Dockerfile`: `v6.10.0`
+- Current pinned version in `Dockerfile`: `v6.10.1`
 
 ### ImageMagick
 - Installed from the distro package as `imagemagick`
@@ -38,11 +38,11 @@ This repository reuses the same GitHub Actions build/publish pattern as `Keivry/
 ### Docling
 - Installed into `/opt/tools/docling/.venv`
 - Exposed on `PATH` via `ENV PATH="/opt/tools/docling/.venv/bin:${PATH}"`
-- Current pinned version in `Dockerfile`: `2.154.0`
+- Current pinned version in `Dockerfile`: `2.155.0`
 - Installed in two steps for stability:
   1. install exact pinned CPU wheels for `torch==2.14.1+cpu` and `torchvision==0.29.1+cpu`
-  2. install `docling==2.154.0` from the normal Python package index
-- The upstream Hermes base image sets `[tool.uv] exclude-newer` in `/opt/hermes/pyproject.toml` (3 days as of `v0.23.5`); the Dockerfile runs uv installs from `/tmp` to bypass that freshness window for docling and other PyPI installs (docling `2.154.0` was uploaded 2026-11-25, inside the window, so the bypass is what makes the pin installable)
+  2. install `docling==2.155.0` from the normal Python package index
+- The upstream Hermes base image sets `[tool.uv] exclude-newer` in `/opt/hermes/pyproject.toml` (3 days as of `v0.23.6`); the Dockerfile runs uv installs from `/tmp` to bypass that freshness window for docling and other PyPI installs (docling `2.155.0` was uploaded 2026-11-30, inside the window, so the bypass is what makes the pin installable)
 - Since base `v0.21.6` the base image deliberately keeps `uv` off `PATH` (its PM store resolves the pinned binary for dependency preparation only); the Dockerfile re-exposes that same binary via a `/usr/local/bin/uv` symlink for the build and drops the shim once the tool venvs are assembled, so the published image ships no installer on `PATH`
 - Current image installs the base `docling` package (not the optional VLM extras)
 

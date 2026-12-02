@@ -1,26 +1,31 @@
-# Base tag: v0.23.5 (released 2026-11-28T03:20Z) -- the patch rollup over v0.23.4: 1,262
-# non-merge commits / 1,146 files (+57,989/-5,346), 338 merged PRs and 92 closed issues
-# (measured at a428f5344f77). Upstream again ships a stub release and defers the curated notes
-# to v0.24.0, so the drift check below -- not the release text -- gates this bump. The notes
-# name only client/infra work (OSC 7577 program resume, background idle compaction on every
-# route, read_file negative offset, plugin OAuth redirect pinning, Solstice Interactions API,
-# new plugin surfaces, dashboard/profile-rename fixes); none removes or re-implements a patch
-# target. The real-apply below confirms all 18 still apply.
-# `nousresearch/hermes-agent:v0.23.5` multi-arch index digest
-# sha256:bc79a80fc9cb97521f4380c5d5b2ad88e2469e50fc1d5027339bbb42cc206854 (read back from the
-# registry over the Docker Hub manifest API: pull token -> HEAD /v2/.../manifests/v0.23.5 with
+# Base tag: v0.23.6 (released 2026-12-02T05:35Z) -- the patch rollup over v0.23.5: 2,533
+# non-merge commits / 4,998 files (+165,466/-103,936), 586 merged PRs and 974 closed issues
+# (measured at a6d60eda2aa6). Upstream again ships a stub release and defers the curated notes
+# to v0.24.0. The release text names two setup-visible moves: Feishu/Lark, QQ Bot, DingTalk and
+# Weixin leave core for plugins (existing homes auto-install), and the ByteRover/RetainDB memory
+# providers are removed. Neither removes a patch target. What DID move this window is internal
+# module layout -- `toolsets.py` -> `tools/toolsets.py`, `tools/mcp_tool*.py` -> the `tools/mcp/`
+# package, `tools/write_approval.py` -> `approval/write_approval.py`, and `cron/scheduler.py`
+# growing into `cron/scheduler_*.py` modules -- so seven patches were re-anchored (008, 011, 035,
+# 039, 040, 041, 043); behaviour is unchanged. The real-apply below confirms all 18 apply at
+# offset 0 / fuzz 0 on a pristine v0.23.6 tree.
+# `nousresearch/hermes-agent:v0.23.6` multi-arch index digest
+# sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b (read back from the
+# registry over the Docker Hub manifest API: pull token -> HEAD /v2/.../manifests/v0.23.6 with
 # the manifest.list accept header -> docker-content-digest), so this pin and the promoted
-# release image cannot drift apart. v0.23.4's index digest was sha256:ef0650d5...; the same
+# release image cannot drift apart. v0.23.5's index digest was sha256:bc79a80f...; the same
 # read-back is the cheapest way to re-verify a bump.
 #
 # Base runtime, read from pm/lock.json of the tagged tree: python 3.14.9 (build 20261021),
-# node v26.12.1, npm 12.2.2, uv 0.13.5, pnpm 12.15.0 -- IDENTICAL to v0.23.4 (pm/lock.json is
-# byte-identical across the two tags). The base Dockerfile is BYTE-IDENTICAL too, so no
-# build-only hunk needs re-derivation and the two tool venvs below are untouched.
+# node v26.12.1, npm 12.2.2, uv 0.13.5, pnpm 12.15.0 -- IDENTICAL to v0.23.5. The base
+# Dockerfile is NOT byte-identical this time: the only build-affecting change is that the
+# python_deps stage now installs `--extra matrix-e2ee` beside `--extra matrix` (encrypted Matrix
+# rooms keep working), which the inherited image handles for us. Nothing in the two tool venvs
+# below depends on it.
 # [tool.uv] exclude-newer is STILL "3 days", so the /tmp installs below still bypass it.
 # SQLITE_AUTOCONF_VERSION is STILL 3530400, so the sqlite CLI pin below is untouched.
 
-ARG HERMES_AGENT_VERSION=v0.23.5
+ARG HERMES_AGENT_VERSION=v0.23.6
 ARG HERMES_OFFICE_VERSION=${HERMES_AGENT_VERSION}
 FROM nousresearch/hermes-agent:${HERMES_AGENT_VERSION}
 
@@ -28,9 +33,9 @@ ARG DEBIAN_FRONTEND=noninteractive
 ARG OFFICECLI_VERSION=v1.0.163
 ARG OFFICECLI_ASSET=officecli-linux-x64
 ARG OFFICECLI_REPO=iOfficeAI/OfficeCli
-ARG PPT_MASTER_VERSION=v6.10.0
+ARG PPT_MASTER_VERSION=v6.10.1
 ARG PPT_MASTER_ARCHIVE_URL=https://github.com/hugohe3/ppt-master/archive/refs/tags/${PPT_MASTER_VERSION}.tar.gz
-ARG DOCLING_VERSION=2.154.0
+ARG DOCLING_VERSION=2.155.0
 ARG TORCH_CPU_WHL=https://download.pytorch.org/whl/cpu/torch-2.14.1%2Bcpu-cp313-cp313-manylinux_2_28_x86_64.whl#sha256=331fa474e26e428e2e6af1143b2fdab19cee492d7d21897b8899ce1c14755662
 ARG TORCHVISION_CPU_WHL=https://download.pytorch.org/whl/cpu/torchvision-0.29.1%2Bcpu-cp313-cp313-manylinux_2_28_x86_64.whl#sha256=7b27accfa545169ad070efb8a6679b25d63acc8513bbc0c05937c3ce94c13ea5
 ARG PDFCPU_VERSION=0.16.4
@@ -980,6 +985,35 @@ RUN uv pip install --python /opt/hermes/.venv/bin/python --no-cache-dir \
 #   v2.103.3. UNCHANGED on purpose: bun 1.4.4 (latest), clawmem 0.43.5 (latest), rtk-hermes 1.2.3
 #   (latest) and the sqlite CLI pin at 3530400 (SQLITE_AUTOCONF_VERSION is still 3530400 in the
 #   v0.22.7 base Dockerfile).
+#
+# 2026-12-02 sweep (v0.23.5 -> v0.23.6; docker index digest sha256:0baca7f8...): roster stays at
+#   18. ZERO RETIRE, SEVEN RE-ANCHORED (008, 011, 035, 039, 040, 041, 043) because upstream split
+#   modules. Evidence:
+#   (a) real-apply on a pristine v0.23.6 tree in lexicographic order -> 18/18 rc=0, offset 0,
+#       fuzz 0, zero .rej/.orig; all 23 touched files (22 modified + the new cron/scheduler_mcp.py)
+#       py_compile clean.
+#   (b) what moved: toolsets.py -> tools/toolsets.py (CONFIGURABLE_TOOLSETS and TOOLSETS both live
+#       there now; a generated shim keeps `from toolsets import ...` working); tools/mcp_tool*.py
+#       -> the tools/mcp/ package (origin state in tools/mcp/client.py, reached as
+#       tools.mcp.common._core; discovery/config/registration/scope/loop keep their symbols);
+#       tools/write_approval.py -> approval/write_approval.py (tools/ copy is now a shim);
+#       cron/scheduler.py grew into cron/scheduler_*.py modules. 008 re-anchored onto
+#       tools/toolsets.py, 039 onto approval/write_approval.py, 040/041/043 onto the tools.mcp
+#       paths (logic unchanged, only import targets and one context line in scheduler.py).
+#   (c) ancestry re-check: cited PRs unchanged -- #77100/#85713/#85285/#138896/#99680
+#       CLOSED-not-merged, #133799/#146765/#109061 OPEN -- so nothing is superseded by another
+#       commit in this window.
+#   (d) config schema 54 -> 55: _migrate_to_55 records the Labs platform move (Feishu/Lark, QQ
+#       Bot, DingTalk and Weixin leave core for plugins), so `hermes config migrate` has one step
+#       to run after this bump.
+#   (e) base Dockerfile is no longer byte-identical: python_deps installs `--extra matrix-e2ee`
+#       beside `--extra matrix`. The inherited image handles it; nothing below depends on it.
+#   (f) components: docling 2.154.0 -> 2.155.0 (2026-11-30; docling-slim[standard] still wants
+#       torch>=2.2.2,<3 and torchvision<1, so 2.14.1+cpu / 0.29.1+cpu stay); ppt-master v6.10.0
+#       -> v6.10.1 (archive top dir ppt-master-6.10.1/, requirements.txt still at the root).
+#       UNCHANGED on purpose: officecli v1.0.163, gh v2.106.0, pdfcpu 0.16.4, bun 1.4.5, clawmem
+#       0.43.8, rtk v1.1.0 (v1.3.0 musl STILL SIGILLs on this no-AVX host -- re-tested today)
+#       and the sqlite CLI pin 3530400 (base SQLITE_AUTOCONF_VERSION is still 3530400).
 #
 # 2026-11-30 sweep (v0.23.4 -> v0.23.5; docker index digest sha256:bc79a80f...): roster stays at
 #   18. ZERO RETIRE, ZERO RE-ANCHORS. Evidence:

@@ -24,6 +24,7 @@
 # (do not re-anchor) once upstream marks the class optional/internal or stops listing
 # pnpm in pm/lock.json -- grep the tag's pm/packages.py for `optional = True` inside
 # class Pnpm before touching this file.
+diff --git a/pm/packages.py b/pm/packages.py
 --- a/pm/packages.py
 +++ b/pm/packages.py
 @@ -797,6 +797,11 @@

@@ -1,3 +1,7 @@
+# RE-ANCHORED 2026-12-02 for v0.23.6: `tools/write_approval.py` moved to
+# `approval/write_approval.py` and the skill gate now imports `from approval import write_approval`,
+# so both write_approval hunks and the skill_manager_tool context target the new path/line. Logic
+# unchanged.
 # 039-skills-gate-scope-create.patch
 #
 # Local patch -- NOT an upstream PR. Checked 2026-11-04 against upstream main and v0.22.7: the
@@ -84,88 +88,12 @@
 # real per-action / per-scope approval configuration (grep config_defaults for "write_approval"
 # and check for a scope/actions key) -- then map our value onto theirs and tell the user the
 # local key is superseded rather than carrying both.
-diff --git a/hermes_cli/config_defaults.py b/hermes_cli/config_defaults.py
-index 426b5a9..9c2ecb1 100644
---- a/hermes_cli/config_defaults.py
-+++ b/hermes_cli/config_defaults.py
-@@ -1467,6 +1467,10 @@ DEFAULT_CONFIG = {
-         # review fork. true = ALWAYS stage (SKILL.md too large for an inline prompt): /skills
-         # pending, /skills diff <id>, /skills approve|reject <id>.
-         "write_approval": False,
-+        # Scope of that gate. "all" = every skill_manage mutation stages (the behaviour above).
-+        # "create" = only new skills, whole-SKILL.md rewrites and deletions stage; ordinary edits
-+        # to an existing skill apply immediately. Memory has no scope knob and stays fully gated.
-+        "write_approval_scope": "all",
-         # Audit ledger: every skill mutation appends to ~/.hermes/skills/.curator_ledger.jsonl with
-         # before/after hashes (blobs under ~/.hermes/.curator_backups/blobs/); powers `hermes
-         # curator ledger` / `rollback <entry-id>`. Never a gate — failures can't block.
-diff --git a/tools/skill_manager_batch.py b/tools/skill_manager_batch.py
-index 78b72dd..109964d 100644
---- a/tools/skill_manager_batch.py
-+++ b/tools/skill_manager_batch.py
-@@ -242,12 +242,14 @@ def _skill_manage_batch(operations, default_name: str | None = None, task_id: st
-     if err is not None:
-         return err
-     if not _smt._skill_gate_bypass.get():
--        # Approval gate for the WHOLE batch as one pending write.
-+        # Approval gate for the WHOLE batch as one pending write. The op list goes in so
-+        # ``skills.write_approval_scope`` can decide whether this batch is structural (stage)
-+        # or ordinary maintenance (apply now).
-         def _staging(wa):
-             acts = ", ".join(op["action"] for op in operations)
-             gist = f"batch({len(operations)} ops: {acts}) on {', '.join(sorted(set(names)))}"
-             return {"action": "batch", "operations": operations}, gist
--        staged = _smt._run_write_gate(_staging)
-+        staged = _smt._run_write_gate(_staging, mutations=operations)
-         if staged is not None:
-             return staged
-     # Every target's lock is held from the snapshot through commit or rollback; the per-op
-diff --git a/tools/skill_manager_tool.py b/tools/skill_manager_tool.py
-index d73835d..b0d8e93 100644
---- a/tools/skill_manager_tool.py
-+++ b/tools/skill_manager_tool.py
-@@ -669,15 +669,17 @@ _skill_gate_bypass: _ctxvars.ContextVar[bool] = _ctxvars.ContextVar(
-     "skill_gate_bypass", default=False)
- 
- 
--def _run_write_gate(build_staging):
-+def _run_write_gate(build_staging, mutations=None):
-     """Shared write gate: None to proceed, else a JSON tool result (blocked/staged).
--    ``build_staging(wa) -> (payload, gist)`` runs only when staging. Fails open if
-+    ``build_staging(wa) -> (payload, gist)`` runs only when staging. ``mutations`` lets
-+    ``skills.write_approval_scope="create"`` let ordinary edits through; omitted by callers that
-+    cannot describe the mutation, which keeps the unconditional staging behaviour. Fails open if
-     write_approval cannot be imported."""
-     try:
-         from tools import write_approval as wa
-     except Exception:
-         return None  # fail open
--    decision = wa.evaluate_gate(wa.SKILLS)
-+    decision = wa.evaluate_gate(wa.SKILLS, mutations=mutations)
-     if decision.allow:
-         return None
-     if decision.blocked:
-@@ -698,7 +700,14 @@ def _apply_skill_write_gate(action, name, **payload_kwargs):
-         gist_kw = {k: payload_kwargs.get(k) or ""
-                    for k in ("content", "file_path", "old_string", "new_string")}
-         return payload, wa.skill_gist(action, name, **gist_kw)
--    return _run_write_gate(_staging)
-+    # The scope gate needs the concrete operation set: batch carries its own list, a flat call is
-+    # exactly one operation. Only these fields decide "creation vs edit" (see write_approval).
-+    if action == "batch":
-+        mutations = [op for op in (payload_kwargs.get("operations") or []) if isinstance(op, dict)]
-+    else:
-+        mutations = [{"action": action, "name": name,
-+                      "file_path": payload_kwargs.get("file_path")}]
-+    return _run_write_gate(_staging, mutations=mutations)
- 
- 
- _FLAT_OP_KEYS = ("content", "category", "file_path", "file_content", "old_string", "new_string",
-diff --git a/tools/write_approval.py b/tools/write_approval.py
-index 9e285d2..bf30d4f 100644
---- a/tools/write_approval.py
-+++ b/tools/write_approval.py
-@@ -60,6 +60,56 @@ def _normalize_enabled(value: Any) -> bool:
+
+diff --git a/approval/write_approval.py b/approval/write_approval.py
+index 76fb14d3..7c0d0451 100644
+--- a/approval/write_approval.py
++++ b/approval/write_approval.py
+@@ -63,6 +63,56 @@ def _normalize_enabled(value: Any) -> bool:
      return isinstance(value, str) and value.strip().lower() in _TRUTHY_STRINGS
  
  
@@ -222,7 +150,7 @@ index 9e285d2..bf30d4f 100644
  # --- Pending store (file-backed) ---
  
  def _pending_path(subsystem: str, pending_id: str) -> Path:
-@@ -198,13 +248,26 @@ def _staged(subsystem: str) -> GateDecision:
+@@ -201,13 +251,26 @@ def _staged(subsystem: str) -> GateDecision:
                                               f"Not yet saved — {where}."))
  
  
@@ -251,3 +179,80 @@ index 9e285d2..bf30d4f 100644
      # Skills are too big to review inline; a background write runs in a daemon thread with no user.
      if subsystem == SKILLS or current_origin() == "background_review":
          return _staged(subsystem)
+diff --git a/hermes_cli/config_defaults.py b/hermes_cli/config_defaults.py
+index a1c3b40d..d72dae1f 100644
+--- a/hermes_cli/config_defaults.py
++++ b/hermes_cli/config_defaults.py
+@@ -1427,6 +1427,10 @@ DEFAULT_CONFIG = {
+         # review fork. true = ALWAYS stage (SKILL.md too large for an inline prompt): /skills
+         # pending, /skills diff <id>, /skills approve|reject <id>.
+         "write_approval": False,
++        # Scope of that gate. "all" = every skill_manage mutation stages (the behaviour above).
++        # "create" = only new skills, whole-SKILL.md rewrites and deletions stage; ordinary edits
++        # to an existing skill apply immediately. Memory has no scope knob and stays fully gated.
++        "write_approval_scope": "all",
+         # Audit ledger: every skill mutation appends to ~/.hermes/skills/.curator_ledger.jsonl with
+         # before/after hashes (blobs under ~/.hermes/.curator_backups/blobs/); powers `hermes
+         # curator ledger` / `rollback <entry-id>`. Never a gate — failures can't block.
+diff --git a/tools/skill_manager_batch.py b/tools/skill_manager_batch.py
+index 78b72dde..109964d5 100644
+--- a/tools/skill_manager_batch.py
++++ b/tools/skill_manager_batch.py
+@@ -242,12 +242,14 @@ def _skill_manage_batch(operations, default_name: str | None = None, task_id: st
+     if err is not None:
+         return err
+     if not _smt._skill_gate_bypass.get():
+-        # Approval gate for the WHOLE batch as one pending write.
++        # Approval gate for the WHOLE batch as one pending write. The op list goes in so
++        # ``skills.write_approval_scope`` can decide whether this batch is structural (stage)
++        # or ordinary maintenance (apply now).
+         def _staging(wa):
+             acts = ", ".join(op["action"] for op in operations)
+             gist = f"batch({len(operations)} ops: {acts}) on {', '.join(sorted(set(names)))}"
+             return {"action": "batch", "operations": operations}, gist
+-        staged = _smt._run_write_gate(_staging)
++        staged = _smt._run_write_gate(_staging, mutations=operations)
+         if staged is not None:
+             return staged
+     # Every target's lock is held from the snapshot through commit or rollback; the per-op
+diff --git a/tools/skill_manager_tool.py b/tools/skill_manager_tool.py
+index a3b89c86..bbeb28cd 100644
+--- a/tools/skill_manager_tool.py
++++ b/tools/skill_manager_tool.py
+@@ -672,15 +672,17 @@ _skill_gate_bypass: _ctxvars.ContextVar[bool] = _ctxvars.ContextVar(
+     "skill_gate_bypass", default=False)
+ 
+ 
+-def _run_write_gate(build_staging):
++def _run_write_gate(build_staging, mutations=None):
+     """Shared write gate: None to proceed, else a JSON tool result (blocked/staged).
+-    ``build_staging(wa) -> (payload, gist)`` runs only when staging. Fails open if
++    ``build_staging(wa) -> (payload, gist)`` runs only when staging. ``mutations`` lets
++    ``skills.write_approval_scope="create"`` let ordinary edits through; omitted by callers that
++    cannot describe the mutation, which keeps the unconditional staging behaviour. Fails open if
+     write_approval cannot be imported."""
+     try:
+         from approval import write_approval as wa
+     except Exception:
+         return None  # fail open
+-    decision = wa.evaluate_gate(wa.SKILLS)
++    decision = wa.evaluate_gate(wa.SKILLS, mutations=mutations)
+     if decision.allow:
+         return None
+     if decision.blocked:
+@@ -701,7 +703,14 @@ def _apply_skill_write_gate(action, name, **payload_kwargs):
+         gist_kw = {k: payload_kwargs.get(k) or ""
+                    for k in ("content", "file_path", "old_string", "new_string")}
+         return payload, wa.skill_gist(action, name, **gist_kw)
+-    return _run_write_gate(_staging)
++    # The scope gate needs the concrete operation set: batch carries its own list, a flat call is
++    # exactly one operation. Only these fields decide "creation vs edit" (see write_approval).
++    if action == "batch":
++        mutations = [op for op in (payload_kwargs.get("operations") or []) if isinstance(op, dict)]
++    else:
++        mutations = [{"action": action, "name": name,
++                      "file_path": payload_kwargs.get("file_path")}]
++    return _run_write_gate(_staging, mutations=mutations)
+ 
+ 
+ _FLAT_OP_KEYS = ("content", "category", "file_path", "file_content", "old_string", "new_string",

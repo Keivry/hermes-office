@@ -1,15 +1,18 @@
+# RE-ANCHORED 2026-12-02 for v0.23.6: context regenerated from a clean applied tree (upstream
+# reshaped gateway/run_startup.py and session* around the patched hunks). Logic unchanged.
 diff --git a/gateway/run_startup.py b/gateway/run_startup.py
+index de89cea9..012d7feb 100644
 --- a/gateway/run_startup.py
 +++ b/gateway/run_startup.py
-@@ -23,6 +23,7 @@ from gateway.delivery import looks_like_telegram_private_chat_id
+@@ -23,6 +23,7 @@ from gateway.delivery import looks_like_telegram_private_chat_id, prime_revived_
  from gateway.platforms.base import BasePlatformAdapter
  from gateway.platforms.event import MessageEvent, MessageType
  from gateway.session import SessionSource, build_session_key
 +from gateway.session_lifecycle import active_turn_owner_alive
  from gateway.restart import (
-     DEFAULT_GATEWAY_CRON_DRAIN_TIMEOUT, GATEWAY_FATAL_CONFIG_EXIT_CODE, is_global_startup_conflict
- )
-@@ -614,6 +615,32 @@ class GatewayStartupMixin:
+     DEFAULT_GATEWAY_CRON_DRAIN_TIMEOUT, GATEWAY_FATAL_CONFIG_EXIT_CODE,
+     is_foreign_startup_conflict, is_global_startup_conflict,
+@@ -647,6 +648,32 @@ class GatewayStartupMixin:
              marker = entry.last_resume_marked_at or entry.updated_at
              if not _is_fresh_gateway_interruption(marker, window_secs=window):
                  continue
@@ -43,9 +46,10 @@ diff --git a/gateway/run_startup.py b/gateway/run_startup.py
              if self._is_session_running(entry.session_key):
                  continue
 diff --git a/gateway/session.py b/gateway/session.py
+index 56e5b42b..a3b617f1 100644
 --- a/gateway/session.py
 +++ b/gateway/session.py
-@@ -527,6 +527,12 @@ class SessionEntry:
+@@ -541,6 +541,12 @@ class SessionEntry:
      # SIGKILL/OOM so unclean startup recovers the exact session instead of guessing.
      active_turn_token: Optional[str] = None
      active_turn_started_at: Optional[datetime] = None
@@ -58,7 +62,7 @@ diff --git a/gateway/session.py b/gateway/session.py
      # Session-scoped /model override (model/provider/base_url ONLY — never credentials, see
      # sanitize_model_override). Persisted so a restart keeps the chosen model.
      model_override: Optional[dict[str, str]] = None
-@@ -565,6 +571,7 @@ class SessionEntry:
+@@ -583,6 +589,7 @@ class SessionEntry:
          result["last_resume_marked_at"] = _iso(self.last_resume_marked_at)
          result["active_turn_token"] = self.active_turn_token
          result["active_turn_started_at"] = _iso(self.active_turn_started_at)
@@ -66,7 +70,7 @@ diff --git a/gateway/session.py b/gateway/session.py
          result.update((name, getattr(self, name)) for name in self._RESET_FIELDS)
          if self.model_override:
              # Defence-in-depth against an unsanitized dict stored directly.
-@@ -591,6 +598,12 @@ class SessionEntry:
+@@ -609,6 +616,12 @@ class SessionEntry:
                  logger.debug("Unknown platform value %r: %s", data["platform"], e)
          token = data.get("active_turn_token")
          started_at = _parse_iso(data.get("active_turn_started_at"))
@@ -79,7 +83,7 @@ diff --git a/gateway/session.py b/gateway/session.py
          if not isinstance(token, str) or not token:
              # The pair is written atomically; a partial/malformed pair must not auto-resume.
              token = started_at = None
-@@ -614,6 +627,7 @@ class SessionEntry:
+@@ -635,6 +648,7 @@ class SessionEntry:
              chat_type=data.get("chat_type", "dm"), metadata=dict(data.get("metadata") or {}),
              last_resume_marked_at=_parse_iso(data.get("last_resume_marked_at")),
              active_turn_token=token, active_turn_started_at=started_at,
@@ -88,9 +92,10 @@ diff --git a/gateway/session.py b/gateway/session.py
              prompt_pin=sanitize_prompt_pin(data.get("prompt_pin")),
              transport_profile=transport_profile if isinstance(transport_profile, str) and transport_profile else None,
 diff --git a/gateway/session_lifecycle.py b/gateway/session_lifecycle.py
+index d2b8ec43..ceacfb17 100644
 --- a/gateway/session_lifecycle.py
 +++ b/gateway/session_lifecycle.py
-@@ -55,6 +55,37 @@ def auto_continue_freshness_window() -> float:
+@@ -77,6 +77,37 @@ def auto_continue_freshness_window() -> float:
          return float(_AUTO_CONTINUE_FRESHNESS_SECS_DEFAULT)
  
  
@@ -128,7 +133,7 @@ diff --git a/gateway/session_lifecycle.py b/gateway/session_lifecycle.py
  class SessionLifecycleMixin:
      """SessionStore explicit boundaries and crash-recovery markers."""
  
-@@ -120,12 +151,15 @@ class SessionLifecycleMixin:
+@@ -224,12 +255,15 @@ class SessionLifecycleMixin:
          """
          return self._update_entry(session_key, lambda e: setattr(e, "suspended", True))
  
@@ -147,7 +152,7 @@ diff --git a/gateway/session_lifecycle.py b/gateway/session_lifecycle.py
          touched = _now() if started_at is not None else None
          if touched is not None:
              # Keeps the legacy 120s startup heuristic working for an older binary during a rolling
-@@ -134,6 +168,7 @@ class SessionLifecycleMixin:
+@@ -238,6 +272,7 @@ class SessionLifecycleMixin:
          self._save_entry(session_key, entry_data=candidate, lock_held=True)
          entry.active_turn_token = token
          entry.active_turn_started_at = started_at
@@ -155,7 +160,7 @@ diff --git a/gateway/session_lifecycle.py b/gateway/session_lifecycle.py
          if touched is not None:
              entry.updated_at = touched
  
-@@ -148,7 +183,7 @@ class SessionLifecycleMixin:
+@@ -252,7 +287,7 @@ class SessionLifecycleMixin:
                  return None
              # Aware UTC, unlike the local wall clock elsewhere: the next process compares it with
              # epoch transcript timestamps and may run in another zone (DST, container vs unit TZ).
@@ -164,7 +169,7 @@ diff --git a/gateway/session_lifecycle.py b/gateway/session_lifecycle.py
          return token
  
      def clear_turn_active(self, session_key: str, token: str) -> bool:
-@@ -158,7 +193,7 @@ class SessionLifecycleMixin:
+@@ -262,7 +297,7 @@ class SessionLifecycleMixin:
              entry = self._entry_locked(session_key)
              if entry is None or entry.active_turn_token != token:
                  return False
@@ -173,7 +178,7 @@ diff --git a/gateway/session_lifecycle.py b/gateway/session_lifecycle.py
          return True
  
      def recover_interrupted_turns(self, max_age_seconds: int = 60 * 60) -> int:
-@@ -178,6 +213,21 @@ class SessionLifecycleMixin:
+@@ -282,6 +317,21 @@ class SessionLifecycleMixin:
                  max_age_seconds > 0 and epoch_now - started_at.timestamp() > max_age_seconds
              )
              if not marker_is_stale and not entry.suspended:
@@ -195,7 +200,7 @@ diff --git a/gateway/session_lifecycle.py b/gateway/session_lifecycle.py
                  if entry.resume_pending:
                      # A drain-timeout marker is more specific; keep it.
                      if entry.last_resume_marked_at is None:
-@@ -197,10 +247,12 @@ class SessionLifecycleMixin:
+@@ -301,10 +351,12 @@ class SessionLifecycleMixin:
      def discard_active_turn_markers(self) -> int:
          """Clear orphan turn markers after a verified clean shutdown."""
          def _discard(entry: SessionEntry) -> bool:
