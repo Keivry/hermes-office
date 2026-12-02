@@ -8,7 +8,8 @@
 # package, `tools/write_approval.py` -> `approval/write_approval.py`, and `cron/scheduler.py`
 # growing into `cron/scheduler_*.py` modules -- so seven patches were re-anchored (008, 011, 035,
 # 039, 040, 041, 043); behaviour is unchanged. The real-apply below confirms all 18 apply at
-# offset 0 / fuzz 0 on a pristine v0.23.6 tree.
+# offset 0 / fuzz 0 on a pristine v0.23.6 tree. 045 was added later the same day WITHOUT a base
+# bump (roster 18 -> 19) and applies fuzz 0 on that same tag; see its block below.
 # `nousresearch/hermes-agent:v0.23.6` multi-arch index digest
 # sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b (read back from the
 # registry over the Docker Hub manifest API: pull token -> HEAD /v2/.../manifests/v0.23.6 with
@@ -1014,6 +1015,28 @@ RUN uv pip install --python /opt/hermes/.venv/bin/python --no-cache-dir \
 #       UNCHANGED on purpose: officecli v1.0.163, gh v2.106.0, pdfcpu 0.16.4, bun 1.4.5, clawmem
 #       0.43.8, rtk v1.1.0 (v1.3.0 musl STILL SIGILLs on this no-AVX host -- re-tested today)
 #       and the sqlite CLI pin 3530400 (base SQLITE_AUTOCONF_VERSION is still 3530400).
+#
+# 2026-12-02 (mid-cycle, NO base bump; roster 18 -> 19): 045 added.
+#   Why: secure_parent_dir() in hermes_constants.py chmods a credential file's parent to 0700
+#   unconditionally -- it exempts "/", top-level dirs and the install tree, but NOT HERMES_HOME,
+#   and it ignores HERMES_HOME_MODE, which apply_secure_dir_policy() two functions away does
+#   honour. This deployment shares /opt/data read-only with a host account via
+#   `setfacl -m u:1000:r-x -m m::r-x` (0750) for log/skill inspection. v0.23.6 rewrites auth.json
+#   on boot and on every credential-pool token rotation (credential_lifecycle / plugin_oauth /
+#   auth_oauth_grants writers, none of which exist in v0.23.5), so seconds after each restart that
+#   trailer put the directory back to 0700 -- and POSIX keeps an ACL's mask in the group bits, so
+#   the declared user:1000 entry kept its r-x but became effective ---: the share silently died on
+#   every boot. Downgrading to v0.23.5 made the symptom vanish, which is how the writer was
+#   identified. The same directory also passes through 0770 (volume mount default) at boot, which
+#   is what trips hermes-lcm's "parent directory is writable by another user" SQLite guard.
+#   What 045 does: inside HERMES_HOME a declared HERMES_HOME_MODE wins; otherwise the chmod is
+#   skipped when group/other already lack write (0700/0750/0755 survive, 0770/0777 are still
+#   tightened to 0700). Credential parents outside the home behave exactly as before.
+#   Evidence: 19/19 apply offset 0 / fuzz 0 on a pristine v0.23.6 tree in lexicographic order,
+#   zero .rej/.orig; hermes_constants.py py_compile clean; ruff check --isolated 2 -> 2 (zero
+#   new); check_structure.py STRUCTURE OK (+2 top-level functions). Behaviour probe against real
+#   directories: 0750 -> 0750 (pristine: 0700), 0755 -> 0755, 0700/0770/0777 -> 0700,
+#   HERMES_HOME_MODE=0750 -> 0750, =0770 refused -> 0700, parent outside the home -> 0700.
 #
 # 2026-11-30 sweep (v0.23.4 -> v0.23.5; docker index digest sha256:bc79a80f...): roster stays at
 #   18. ZERO RETIRE, ZERO RE-ANCHORS. Evidence:

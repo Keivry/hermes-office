@@ -6,9 +6,12 @@ check order** — run it top to bottom after the new image is deployed.
 
 - Upstream base: `nousresearch/hermes-agent:v0.23.6`
   (index digest `sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b`)
-- Patch roster: 18 (`007, 008, 011, 014, 015, 016, 018, 032, 035, 036, 037, 038, 039, 040, 041,
-  042, 043, 044`) — **zero retired, seven re-anchored** (008, 011, 035, 039, 040, 041, 043).
-  All 18 apply at offset 0 / fuzz 0 on a pristine v0.23.6 tree, zero `.rej/.orig`
+- Patch roster: 19 (`007, 008, 011, 014, 015, 016, 018, 032, 035, 036, 037, 038, 039, 040, 041,
+  042, 043, 044, 045`) — **zero retired, seven re-anchored** (008, 011, 035, 039, 040, 041, 043)
+  in the v0.23.6 sweep, plus **one added mid-cycle without a base bump** (045, `hermes_constants.py`
+  `secure_parent_dir()`). All 19 apply at offset 0 / fuzz 0 on a pristine v0.23.6 tree, zero
+  `.rej/.orig`. 045 exists because v0.23.6 rewrites `auth.json` on boot and the write path chmods
+  `HERMES_HOME` to `0700`, which silently destroys an ACL share (see §1 and §9)
 - ClawMem patch roster: 6 (`036, 040, 041, 042, 043, 044`), unchanged against clawmem 0.43.8
 - Config schema: **55** (was 54) — `hermes config migrate` runs exactly one new step
   (`_migrate_to_55`: records the Labs platform move so Feishu/Lark, QQ Bot, DingTalk and Weixin
@@ -62,9 +65,10 @@ Image rollback: change the compose tag back to `ghcr.io/keivry/hermes-office:v0.
    A `pull` alone does not replace a running container — the container must be recreated.
 2. In the container: `hermes --version` must print `v0.23.6`.
 3. Check the patch layer really contains the patches (not just "the RUN command succeeded"):
-   the expected patch surface is **23 files: 22 modified + `cron/scheduler_mcp.py` (created by
-   040)**. (It was 24 through v0.23.5; 008 no longer touches `hermes_cli/tools_config.py` because
-   `CONFIGURABLE_TOOLSETS` moved to `tools/toolsets.py`.) Spot checks — symbols, not paths, because five paths moved this window:
+   the expected patch surface is **24 files: 23 modified + `cron/scheduler_mcp.py` (created by
+   040)**. (It was 23 before 045 added `hermes_constants.py`; 008 no longer touches
+   `hermes_cli/tools_config.py` because `CONFIGURABLE_TOOLSETS` moved to `tools/toolsets.py`.)
+   Spot checks — symbols, not paths, because five paths moved this window:
 
    ```bash
    grep -n 'node-compile-cache' /opt/hermes/agent/checkpoints/manager.py
@@ -81,6 +85,8 @@ Image rollback: change the compose tag back to `ghcr.io/keivry/hermes-office:v0.
    grep -n 'write_approval_scope' /opt/hermes/approval/write_approval.py /opt/hermes/hermes_cli/config_defaults.py
    grep -n 'file_read' /opt/hermes/tools/toolsets.py
    grep -n 'optional = True' /opt/hermes/pm/packages.py   # inside class Pnpm
+   grep -n '_is_under_hermes_home' /opt/hermes/hermes_constants.py      # 045
+   grep -n 'HERMES_HOME_MODE' /opt/hermes/hermes_constants.py          # 045
    ```
 
    All must hit. A miss on `tools/mcp/registration.py` or `approval/write_approval.py` means the
@@ -203,6 +209,20 @@ python3 -c "import agent.checkpoints.manager, agent.codex_responses_adapter; imp
 ```
 
 Then send one Matrix DM, one cron delivery, and one skill-write, and confirm each in the log.
+
+**045 check — the home mode must survive a credential write.** `auth.json` is rewritten at boot
+and on every credential-pool rotation, so a single restart is enough to prove it:
+
+```bash
+stat -c '%a %n' /opt/data /opt/data/auth.json      # after restart + one turn
+python3 -c "import os;m=os.stat('/opt/data').st_mode&0o777;print(oct(m),'group/other-writable:',bool(m&0o022))"
+```
+
+Expected: `750` (or whatever the host set) and `False`. On the unpatched v0.23.6 image this reads
+`700` within seconds of the gateway starting. With an ACL share in place, `getfacl -p /opt/data`
+from the host must still show `mask::r-x` and `user:<uid>:r-x #effective:r-x` — the trap is that a
+declared `r-x` with `mask::---` still *looks* configured while giving nothing. Do not re-apply
+`setfacl` as a "fix": if the mask has to be repaired repeatedly, 045 is not in the image.
 
 ## 10. pnpm drift warning (roster 042)
 

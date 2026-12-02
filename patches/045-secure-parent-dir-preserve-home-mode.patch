@@ -1,0 +1,139 @@
+# 045 = keep an operator-chosen HERMES_HOME mode (and its POSIX ACL) alive.
+#
+# Why: secure_parent_dir() chmods a credential file's parent to 0700
+#   unconditionally. Its only escape hatches are "/", top-level dirs and the
+#   install tree, so HERMES_HOME itself (/opt/data in this deployment) is always
+#   tightened -- while apply_secure_dir_policy() right next door honours
+#   HERMES_HOME_MODE and skips chmod entirely inside a container. Two policies,
+#   one directory.
+#   Observed failure (this deployment, 2026-12-02): the host owner shared
+#   /opt/data read-only with uid 1000 via `setfacl -m u:1000:r-x -m m::r-x`
+#   (mode 0750). v0.23.6 rewrites auth.json on boot and on every credential-pool
+#   token rotation (new credential_lifecycle / plugin_oauth / auth_oauth_grants
+#   writers; 0.23.5 has none of them), so seconds after a restart the trailer's
+#   chmod put the directory back to 0700 -- and POSIX stores the ACL mask in the
+#   group permission bits, so the declared `user:1000:r-x` flipped from effective
+#   r-x to effective ---. The share died on every restart, and in the window
+#   before that (mount default 0770) the same directory trips the "parent
+#   directory is writable by another user" guard in plugins such as hermes-lcm,
+#   which disables the entire context engine.
+#   Rejected alternatives: (a) re-applying setfacl from a host timer -- races the
+#   chmod and leaves 0700 windows that keep breaking the SQLite guards;
+#   (b) exporting a read-only rsync mirror -- works, but only for the paths
+#   someone remembered to list; (c) setting HERMES_HOME_MODE alone -- the knob is
+#   not read by secure_parent_dir, so the chmod happens anyway.
+#
+# What it does:
+#   * _home_mode_override(): parses HERMES_HOME_MODE, returning 0 for unset,
+#     unparseable, out-of-range, or any mode that grants group/other write.
+#   * _is_under_hermes_home(): scopes the behaviour change to HERMES_HOME and the
+#     directories beneath it; credential parents elsewhere keep 0700.
+#   * secure_parent_dir(): inside the home a declared HERMES_HOME_MODE wins;
+#     otherwise the chmod is skipped when group/other already lack write
+#     (0700/0750/0755 survive, 0770/0777 are still tightened). No chmod call
+#     means no ACL mask rewrite, so `setfacl -m u:<uid>:r-x` survives every
+#     credential save.
+#
+# Runtime files only: hermes_constants.py
+# Verified 2026-12-02 on a pristine v0.23.6 tree (= this repo's HEAD, v0.23.6 + 044):
+#   patch -p1 --dry-run / real apply / reverse dry-run rc=0; zero fuzz, zero
+#   .rej/.orig; py_compile clean; ruff check --isolated 2 -> 2 errors (zero new);
+#   ruff format --diff touches none of the added lines; check_structure.py
+#   STRUCTURE OK (+2 top-level functions, 0 class-body changes).
+#   Behavior RED (pristine) -> GREEN (patched), secure_parent_dir() run against
+#   real directories of each mode (10 cases):
+#     0750 share, no env        : 0700 -> 0750   (the production failure)
+#     0755, no env              : 0700 -> 0755
+#     0700, no env              : 0700 -> 0700
+#     0770 / 0777, no env       : 0700 -> 0700   (still tightened)
+#     HERMES_HOME_MODE=0750     : 0700 -> 0750
+#     HERMES_HOME_MODE=0770     : 0700 -> 0700   (write-granting override refused)
+#     HERMES_HOME_MODE=abc      : 0700 -> 0750   (unparseable -> fall through to skip rule)
+#     parent outside the home   : 0700 -> 0700   (unchanged scope)
+#   The ACL xattr round-trip could not be exercised in this container
+#   (setxattr on system.posix_acl_access returns EINVAL here); the production
+#   box is the evidence instead: /opt/data carried user:1000 declared r-x with
+#   mask r-x at 0750 and read 0700 with mask --- (effective ---) after one
+#   credential save.
+# Re-anchor on a base bump: anchors are the closing
+#   `with contextlib.suppress(OSError): os.chmod(parent, 0o700)` of
+#   secure_parent_dir() and the install-tree refusal block right above it.
+#   Retire it once upstream either honours HERMES_HOME_MODE / a container check
+#   inside secure_parent_dir(), or stops chmod-ing the credential parent when the
+#   mode is already closed to group/other write -- check
+#   `git show <new-tag>:hermes_constants.py` for `_INSTALL_ROOT in parent.parents`
+#   still being followed by an unconditional chmod.
+
+diff --git a/hermes_constants.py b/hermes_constants.py
+index 31e8e472..b510ca7d 100644
+--- a/hermes_constants.py
++++ b/hermes_constants.py
+@@ -739,6 +739,29 @@ def profile_cli_selector() -> str:
+     return "-p default " if sticky and sticky != "default" else ""
+ 
+ 
++def _home_mode_override() -> int:
++    """``HERMES_HOME_MODE`` as an int, or ``0`` when unset, unparseable, or widening write access."""
++    raw = os.environ.get("HERMES_HOME_MODE", "").strip()
++    if not raw:
++        return 0
++    try:
++        mode = int(raw, 8)
++    except ValueError:
++        return 0
++    if mode < 0 or mode > 0o777 or mode & 0o022:
++        return 0
++    return mode
++
++
++def _is_under_hermes_home(parent: Path) -> bool:
++    """True when *parent* is the Hermes home itself or a directory inside it."""
++    try:
++        home = get_hermes_home().resolve()
++    except (OSError, RuntimeError, ValueError):
++        return False
++    return parent == home or home in parent.parents
++
++
+ def secure_parent_dir(path: Path) -> None:
+     """Chmod ``0o700`` on *path*'s parent, refusing ``/`` and top-level dirs (misresolved HERMES_HOME)."""
+     parent = path.parent.resolve()
+@@ -756,8 +779,37 @@ def secure_parent_dir(path: Path) -> None:
+             "normally stored under the hermes home directory instead.", parent, _INSTALL_ROOT,
+         )
+         return
++    # hermes-office patch 045 — never clobber an operator-chosen home mode.
++    #
++    # A POSIX ACL keeps its mask in the group permission bits, so an
++    # unconditional ``chmod 0o700`` here silently rewrites every
++    # ``setfacl -m u:<uid>:r-x`` on the home to ``---`` (declared entry kept,
++    # effective access gone). auth.json is rewritten on boot and on every
++    # credential-pool token rotation, so a single ``HERMES_HOME`` share dies
++    # minutes after the next restart — and every SQLite guard that rejects a
++    # group/other-writable parent (plugins such as hermes-lcm) then sees a
++    # bare ``0700`` in between.
++    #
++    # Scope is deliberately narrow:
++    #   * only the Hermes home and directories inside it are considered;
++    #   * the mode is left alone only when group/other already lack write, so
++    #     ``0700``/``0750`` survive while ``0770``/``0777`` are still tightened;
++    #   * ``HERMES_HOME_MODE`` (the knob ``apply_secure_dir_policy`` already
++    #     honours) is authoritative when set, and is ignored when it would hand
++    #     write access to group/other.
++    target_mode = 0o700
++    if _is_under_hermes_home(parent):
++        declared = _home_mode_override()
++        if declared:
++            target_mode = declared
++        else:
++            try:
++                if not stat.S_IMODE(os.stat(parent).st_mode) & 0o022:
++                    return
++            except OSError:
++                pass
+     with contextlib.suppress(OSError):
+-        os.chmod(parent, 0o700)
++        os.chmod(parent, target_mode)
+ 
+ 
+ def _norm_home_path(path: str | None) -> str:
