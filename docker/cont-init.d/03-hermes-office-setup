@@ -9,9 +9,11 @@
 #   3. Autostart ClawMem REST sidecar on 127.0.0.1:$CLAWMEM_SERVE_PORT
 #
 # The ClawMem Hermes plugin is no longer synced from the image here: it is
-# vendored at /opt/hermes/plugins/clawmem and discovered as `bundled`, exactly
-# like hermes-lcm. A same-named data-volume copy is retired by
-# 05-plugin-vendor-retire, because a user/catalog copy outranks a bundled one.
+# vendored at /opt/hermes/plugins/memory/clawmem and discovered as `bundled`.
+# The memory-provider slot matters — memory.provider resolves through
+# plugins/memory/find_provider_dir(), which does not scan the general plugin
+# root. A same-named data-volume copy ($HERMES_HOME/plugins/clawmem) is retired
+# by 05-plugin-vendor-retire, because a user/catalog copy outranks a bundled one.
 #
 # Runs as root (cont-init.d context). Privilege drops use s6-setuidgid
 # where files must be owned by or operations run as the hermes user.

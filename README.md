@@ -205,7 +205,9 @@ Environment variables baked into the image:
 This image is designed for the deployment shape you asked for:
 
 1. `hermes-office` bundles the ClawMem runtime, wrapper, and Hermes plugin
-2. Hermes talks to the plugin from `$HERMES_HOME/plugins/clawmem`
+2. Hermes resolves the plugin as a bundled memory provider
+   (`/opt/hermes/plugins/memory/clawmem`; a leftover
+   `$HERMES_HOME/plugins/clawmem` is retired on boot)
 3. `clawmem serve` runs inside the Hermes container as a lightweight local REST sidecar
 4. embedding / LLM / reranker inference is expected to run on your separate llama.cpp GPU server
 5. the Hermes container is told where that GPU host lives via environment variables
