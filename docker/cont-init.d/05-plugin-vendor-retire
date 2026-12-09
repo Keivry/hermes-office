@@ -1,0 +1,73 @@
+#!/command/with-contenv sh
+# 05-plugin-vendor-retire
+#
+# This image vendors three Hermes plugins under /opt/hermes/plugins/ —
+# hermes-lcm, clawmem, rtk-rewrite — and discovers them as `bundled`. A plugin
+# of the same name on the data volume OUTRANKS the bundled copy
+# (resolve_manifest_winners: project > user > bundled), so any leftover volume
+# copy silently defeats the image version, patches included.
+#
+# Archive, never delete: a locally modified copy stays recoverable at
+# $HERMES_HOME/plugins-retired/<name>-<timestamp>.
+#
+# It also strips the stale catalog record from .install-metadata.json. Without
+# that, `hermes plugins update` happily reinstalls the catalog copy into the
+# data volume on top of the bundled one and re-introduces the shadow on the next
+# restart — the retirement would look like it worked and then quietly undo
+# itself.
+#
+# Idempotent: exits 0 when a bundled copy is absent (older image) or the volume
+# copy is already gone.
+set -eu
+
+HERMES_HOME="${HERMES_HOME:-/opt/data}"
+PLUGINS="$HERMES_HOME/plugins"
+RETIRED="$HERMES_HOME/plugins-retired"
+METADATA="$PLUGINS/.install-metadata.json"
+# Overridable for tests: nothing in production sets it.
+BUNDLED_ROOT="${HERMES_OFFICE_BUNDLED_PLUGINS:-/opt/hermes/plugins}"
+STAMP=$(date +%Y%m%d_%H%M%S)
+retired_any=0
+
+for name in hermes-lcm clawmem rtk-rewrite; do
+    [ -f "$BUNDLED_ROOT/$name/plugin.yaml" ] || continue
+    [ -d "$PLUGINS/$name" ] || continue
+    mkdir -p "$RETIRED"
+    DEST="$RETIRED/$name-$STAMP"
+    mv "$PLUGINS/$name" "$DEST"
+    echo "vendor-retire: $name data-volume copy -> $DEST (bundled copy is authoritative)"
+    retired_any=1
+done
+
+# Catalog bookkeeping only; a missing or unreadable file must never fail the boot.
+# Scoped to plugins whose bundled copy really exists: on an older image (no
+# bundled copy) the catalog entry is the only install and must stay.
+bundled_names=""
+for name in hermes-lcm clawmem rtk-rewrite; do
+    [ -f "$BUNDLED_ROOT/$name/plugin.yaml" ] && bundled_names="$bundled_names $name"
+done
+if [ -n "$bundled_names" ] && [ -f "$METADATA" ]; then
+    python3 - "$METADATA" $bundled_names <<'PY' || echo "vendor-retire: Warning: could not prune .install-metadata.json (continuing)"
+import json, sys
+
+path, names = sys.argv[1], sys.argv[2:]
+try:
+    with open(path) as f:
+        data = json.load(f)
+except Exception as exc:                                    # noqa: BLE001 - boot must continue
+    print(f"vendor-retire: {path} unreadable ({exc}); left untouched")
+    raise SystemExit(0)
+
+drop = [k for k in names if k in data]
+if not drop:
+    raise SystemExit(0)
+for k in drop:
+    data.pop(k)
+with open(path, "w") as f:
+    json.dump(data, f, indent=2, sort_keys=True)
+    f.write("\n")
+print("vendor-retire: pruned catalog metadata for " + ", ".join(drop))
+PY
+fi
+
+[ "$retired_any" = 1 ] || echo "vendor-retire: no shadowing data-volume plugin copies found"

@@ -95,6 +95,22 @@ ARG CLAWMEM_VERSION=0.43.8
 ARG RTK_VERSION=v1.1.0
 ARG RTK_ASSET=rtk-oss-x86_64-unknown-linux-musl.tar.gz
 ARG RTK_ASSET_SHA256=4dec94a64035e08189ae82fd5408fe4ae9ae27a665fc07e3e3ec3c4c2d8e8a3e
+# Hermes plugin half of RTK, vendored like hermes-lcm (see "Vendored Hermes
+# plugins" further down): the rtk binary alone is inert because the pre_tool_call
+# hook that runs `rtk rewrite` lives in the plugin. Source is the community
+# catalog repo; the pin below was upstream HEAD on 2026-12-09, so vendoring
+# freezes nothing that already moved.
+ARG RTK_PLUGIN_PIN=4c5f8a5abdfd7980cba5ef02df86b8efe52c00d6
+# Chrome for Testing + chrome-devtools-mcp, baked in (see "Chrome for Testing").
+# The MCP server and the browser used to live on the data volume
+# ($HERMES_HOME/home/.local) where a fresh volume had to re-download 414 MB and
+# every browser upgrade meant editing config.yaml + restarting the watchdog.
+# chrome-devtools-mcp publishes no artifact checksum; the SHA256 below is the
+# hash of the exact CfT zip this ARG names, pinned so a silently re-published
+# or region-shifted artifact cannot slip in.
+ARG CHROME_VERSION=159.0.8154.59
+ARG CHROME_SHA256=90a50ae501264dcba9ebacf3986475a8ca4fc42c455d06e431da85bea4cca423
+ARG CHROME_DEVTOOLS_MCP_VERSION=1.15.0
 ARG GH_VERSION=v2.106.1
 ARG GH_ASSET=gh_2.106.1_linux_amd64.tar.gz
 ARG GH_ASSET_URL=https://github.com/cli/cli/releases/download/${GH_VERSION}/${GH_ASSET}
@@ -192,6 +208,42 @@ RUN curl -fsSL "https://github.com/rtk-ai/rtk/releases/download/${RTK_VERSION}/$
     && rm -rf /tmp/rtk.tar.gz /tmp/rtk \
     && rtk --version
 
+# ── Chrome for Testing + chrome-devtools-mcp (image-owned) ────────────────
+# Both used to live on the data volume under $HERMES_HOME/home/.local: the MCP
+# server (13 MB) and Chrome for Testing (414 MB unpacked). Keeping them there
+# meant a fresh volume re-downloaded the browser, and every browser bump was a
+# manual volume edit plus a config.yaml executablePath change plus a watchdog
+# restart. Image-owned instead, at two stable paths that NEVER carry a version
+# number (docker/cont-init.d/06-chrome-devtools-config rewrites config.yaml to
+# point here; a version in the path is exactly what made the old wiring break
+# on every upgrade).
+#
+# The browser needs no extra apt packages: the base image already carries the
+# full Chromium runtime library set (verified: `ldd chrome | grep "not found"`
+# is empty in the deployed container).
+RUN set -eux; \
+    mkdir -p /opt/tools/chrome; \
+    curl -fsSL "https://storage.googleapis.com/chrome-for-testing-public/${CHROME_VERSION}/linux64/chrome-linux64.zip" \
+        -o /tmp/chrome-linux64.zip; \
+    echo "${CHROME_SHA256}  /tmp/chrome-linux64.zip" | sha256sum -c -; \
+    unzip -q /tmp/chrome-linux64.zip -d /tmp/chrome-unzip; \
+    cp -a /tmp/chrome-unzip/chrome-linux64/. /opt/tools/chrome/; \
+    rm -rf /tmp/chrome-linux64.zip /tmp/chrome-unzip; \
+    test -x /opt/tools/chrome/chrome; \
+    chrome_version="$(/opt/tools/chrome/chrome --version)"; \
+    echo "$chrome_version"; \
+    printf '%s' "$chrome_version" | grep -q "${CHROME_VERSION}"
+
+# --prefix pins the tree where CHROME_DEVTOOLS_MCP_BIN points; a bare `-g`
+# would follow the base's PM-store prefix like the clawmem install above.
+RUN set -eux; \
+    npm install -g --prefix /opt/tools/chrome-devtools-mcp --no-fund --no-audit \
+        "chrome-devtools-mcp@${CHROME_DEVTOOLS_MCP_VERSION}"; \
+    test -x /opt/tools/chrome-devtools-mcp/bin/chrome-devtools-mcp; \
+    mcp_version="$(/opt/tools/chrome-devtools-mcp/bin/chrome-devtools-mcp --version)"; \
+    echo "$mcp_version"; \
+    printf '%s' "$mcp_version" | grep -q "${CHROME_DEVTOOLS_MCP_VERSION}"
+
 # Replace the broken Debian sqlite3 CLI with the official 3.53.4 tools zip so
 # the CLI version matches the /usr/local/lib libsqlite3 the base image ships.
 RUN curl -fsSL "${SQLITE_ASSET_URL}" -o /tmp/sqlite-tools.zip \
@@ -224,12 +276,10 @@ RUN npm install -g --prefix /usr/local --no-fund --no-audit \
     && test -x /usr/local/bin/clawmem \
     && node -e 'const fs=require("fs"); const pkg=JSON.parse(fs.readFileSync("/usr/local/lib/node_modules/clawmem/package.json","utf8")); console.log(`clawmem ${pkg.version}`)'
 
-RUN mkdir -p /opt/tools /opt/tools/clawmem-plugin \
-    && CLAWMEM_NODE_ROOT=/usr/local/lib/node_modules \
+RUN mkdir -p /opt/tools \
     && curl -fsSL "${PPT_MASTER_ARCHIVE_URL}" -o /tmp/ppt-master.tar.gz \
     && tar -xzf /tmp/ppt-master.tar.gz -C /opt/tools \
     && mv "/opt/tools/ppt-master-${PPT_MASTER_VERSION#v}" /opt/tools/ppt-master \
-    && cp -R "${CLAWMEM_NODE_ROOT}/clawmem/src/hermes/." /opt/tools/clawmem-plugin/ \
     && rm -f /tmp/ppt-master.tar.gz \
     && chown -R hermes:hermes /opt/tools
 
@@ -1492,7 +1542,7 @@ RUN set -eux; \
 #
 # Image-owned so it is patchable at build time like patches/clawmem/. The
 # data-volume copy is retired on boot by
-# docker/cont-init.d/05-hermes-lcm-vendor-retire — a user plugin of the same
+# docker/cont-init.d/05-plugin-vendor-retire — a user plugin of the same
 # name SHADOWS a bundled one (resolve_manifest_winners: project > user >
 # bundled), so leaving it would silently defeat these patches.
 #
@@ -1541,10 +1591,49 @@ RUN set -eux; \
         /opt/hermes/plugins/hermes-lcm/store.py \
         /opt/hermes/plugins/hermes-lcm/db_bootstrap.py
 
+# ── Vendored Hermes plugins: clawmem + rtk-rewrite ────────────────────────
+# Same install model as hermes-lcm above: image-owned under
+# /opt/hermes/plugins/, discovered as `bundled`, and any data-volume copy of the
+# same name is retired on boot by docker/cont-init.d/05-plugin-vendor-retire
+# (resolve_manifest_winners: project > user > bundled, so a volume copy wins and
+# would silently defeat the image version).
+#
+# clawmem: the Hermes plugin is a generated payload inside the clawmem npm
+# package (src/hermes/), so it is copied AFTER the package patches above — if a
+# future patch ever touches src/hermes/, the copy below must stay downstream of
+# it. The TypeScript half stays where npm installed it; only the plugin dir moves.
+# Before this, cont-init erased and re-copied $HERMES_HOME/plugins/clawmem on
+# every boot: the content was image-owned but the identity was `user`, so local
+# edits vanished at each start and `plugins list` reported the wrong provenance.
+RUN set -eux; \
+    mkdir -p /opt/hermes/plugins/clawmem; \
+    cp -a /usr/local/lib/node_modules/clawmem/src/hermes/. /opt/hermes/plugins/clawmem/; \
+    test -f /opt/hermes/plugins/clawmem/plugin.yaml
+
+# rtk-rewrite: the rtk binary alone rewrites nothing — this plugin IS the
+# pre_tool_call hook that shells out to `rtk rewrite`. It used to be a catalog
+# install into the data volume, so a rebuilt image never updated it, a fresh
+# volume had no hook until someone ran `hermes plugins install`, and its
+# `.install-metadata.json` entry could resurrect a shadowing copy. Vendored from
+# the same community repo the catalog points at (RTK_PLUGIN_PIN == upstream HEAD
+# on 2026-12-09), tests/.github pruned like the other vendored trees.
+RUN set -eux; \
+    curl -fsSL "https://codeload.github.com/kerrz2020/hermes-rtk-rewrite/tar.gz/${RTK_PLUGIN_PIN}" -o /tmp/rtk-plugin.tar.gz; \
+    mkdir -p /tmp/rtk-plugin; \
+    tar -xzf /tmp/rtk-plugin.tar.gz -C /tmp/rtk-plugin --strip-components=1; \
+    mkdir -p /opt/hermes/plugins/rtk-rewrite; \
+    cp -a /tmp/rtk-plugin/. /opt/hermes/plugins/rtk-rewrite/; \
+    rm -rf /opt/hermes/plugins/rtk-rewrite/.git \
+           /opt/hermes/plugins/rtk-rewrite/.github \
+           /opt/hermes/plugins/rtk-rewrite/tests; \
+    rm -rf /tmp/rtk-plugin /tmp/rtk-plugin.tar.gz; \
+    test -f /opt/hermes/plugins/rtk-rewrite/plugin.yaml; \
+    grep -q 'rtk rewrite' /opt/hermes/plugins/rtk-rewrite/__init__.py
+
 COPY skills/ /opt/hermes/skills/
-# s6-overlay cont-init.d hook: runs after base stage2 setup (01-hermes-setup),
-# handles rtk-rewrite plugin enablement, ClawMem plugin sync, and ClawMem
-# sidecar autostart.
+# s6-overlay cont-init.d hooks: run after base stage2 setup (01-hermes-setup),
+# handle rtk-rewrite plugin enablement, vendored-plugin retirement, the
+# chrome-devtools config path migration, and ClawMem sidecar autostart.
 COPY docker/cont-init.d/ /etc/cont-init.d/
 
 USER root
@@ -1588,9 +1677,14 @@ ENV CLAWMEM_PROFILE=balanced
 ENV CLAWMEM_NO_LOCAL_MODELS=true
 ENV INDEX_PATH=/opt/data/state/clawmem/index.sqlite
 ENV CLAWMEM_FOCUS_ROOT=/opt/data/state/clawmem/sessions
-ENV HERMES_CLAWMEM_PLUGIN_SOURCE=/opt/tools/clawmem-plugin
-ENV HERMES_CLAWMEM_SYNC_PLUGIN=true
+# The clawmem plugin is vendored at /opt/hermes/plugins/clawmem (bundled); the
+# old HERMES_CLAWMEM_PLUGIN_SOURCE / HERMES_CLAWMEM_SYNC_PLUGIN pair is gone with
+# the per-boot re-copy it drove.
 ENV HERMES_CLAWMEM_AUTOSTART_SERVE=true
+# Stable, version-free paths for the baked browser stack. cont-init
+# 06-chrome-devtools-config rewrites config.yaml's chrome-devtools entry to these.
+ENV CHROME_BIN=/opt/tools/chrome/chrome
+ENV CHROME_DEVTOOLS_MCP_BIN=/opt/tools/chrome-devtools-mcp/bin/chrome-devtools-mcp
 ENV PATH="/opt/tools/docling/.venv/bin:${PATH}"
 
 RUN /opt/tools/ppt-master/.venv/bin/python --version \
@@ -1599,7 +1693,13 @@ RUN /opt/tools/ppt-master/.venv/bin/python --version \
     && /opt/tools/docling/.venv/bin/docling --version \
     && bun --version \
     && test -x "${CLAWMEM_BIN}" \
-    && test -f /opt/tools/clawmem-plugin/plugin.yaml \
+    && test -f /opt/hermes/plugins/clawmem/plugin.yaml \
+    && test -f /opt/hermes/plugins/rtk-rewrite/plugin.yaml \
+    && test -f /opt/hermes/plugins/hermes-lcm/plugin.yaml \
+    && test -x "${CHROME_BIN}" \
+    && "${CHROME_BIN}" --version \
+    && test -x "${CHROME_DEVTOOLS_MCP_BIN}" \
+    && "${CHROME_DEVTOOLS_MCP_BIN}" --version \
     && node -e 'const fs=require("fs"); const pkg=JSON.parse(fs.readFileSync("/usr/local/lib/node_modules/clawmem/package.json","utf8")); console.log(`clawmem ${pkg.version}`)' \
     && rtk --version \
     && gh --version \

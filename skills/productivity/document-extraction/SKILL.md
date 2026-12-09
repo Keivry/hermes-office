@@ -1,9 +1,9 @@
 ---
 name: document-extraction
 title: Document Extraction — Text, OCR, Structured Output
-description: Extract text and structured content from documents — PDF, DOCX, PPTX, HTML, images. Covers web_extract (remote), docling (local structured conversion to markdown/JSON), pymupdf (lightweight text extraction), and marker-pdf (OCR for scanned documents, equations, complex layouts).
+description: "文档提取/OCR：PDF、扫描件转 MD/JSON/DOCX（MinerU/docling/marker）"
 version: 1.0.0
-tags: [document, pdf, ocr, extraction, markdown, json, text]
+tags: [document, pdf, ocr, extraction, markdown, json, text, mineru]
 ---
 
 # Document Extraction
@@ -21,6 +21,10 @@ Extract text and structured content from documents. Choose the right tool based 
 | Lightweight text extraction | pymupdf | pdftotext |
 | Tables, equations, complex layout | marker-pdf | docling (VLM pipeline) |
 | Batch processing | marker CLI | docling |
+| 中文扫描件 / 复杂版面整篇还原 | MinerU 4.x（standard，VLM） | marker-pdf |
+| 扫描版 `.doc`（整页是图） | LibreOffice 转 PDF → MinerU | 纯 Python 抠 OLE 图片流 |
+| 需要 DOCX/HTML/EPUB 交付 | MinerU WebUI / `render()` | docling |
+| 机器可读结构（坐标/块） | MinerU middle_json / content_list | docling JSON |
 
 ---
 
@@ -123,6 +127,24 @@ marker /path/to/folder --workers 4
 pip install marker-pdf  # Requires ~5GB for PyTorch + models
 pip install pymupdf pymupdf4llm
 ```
+
+---
+
+## MinerU 4.x — 输出格式与部署
+
+MinerU 4.x（当前 PyPI 4.2.x）是中文扫描件/复杂版面整篇还原的首选：小模型 + VLM，表格出 HTML、公式出 LaTeX。四个档：`flash`（原生解析，不下载模型）/ `basic`（ONNX，无 VLM）/ `standard`（默认）/ `advanced`。
+
+**输出格式取决于入口，不是“只能 markdown”：**
+
+- `mineru-kit parse` → 只有 `markdown`、`middle_json`、`zip`
+- `mineru parse` → Markdown；`--json` 是命令响应（状态/定位），**不是** middle.json，不能喂 `ParseResult.from_dict()`
+- WebUI 下载 → Markdown ZIP、JSON ZIP、HTML、DOCX、LaTeX ZIP、EPUB、PDF
+- V1 API / Tasks → `default`/`docx`/`html`/`latex`，可组合
+- `mineru.render.render()` → 9 种：MARKDOWN/HTML/LATEX/DOCX/EPUB/PDF/STRUCTURED_CONTENT/CONTENT_LIST(_V2)
+
+**关键坑：** DOCX/PDF 是从解析结构**重排**生成，不是扫描件原样回填。扫描型 `.doc` 用 `--tier flash` 只会得到“文档里嵌着几张图”，不做 OCR；先 flash 试跑，无文字层就 `soffice --headless --convert-to pdf` 再走 `--tier standard`。
+
+**部署分路线：** 官方 Docker/Compose 是 NVIDIA + vLLM(CUDA)，官方明说非 NVIDIA 的 Docker 方案待更新；AMD 走 Vulkan（llama.cpp / ONNX-WebGPU），**不需要 ROCm**。单服务 compose 必须显式 `network_mode: pasta`（否则默认 bridge 会要 veth）。完整命令、输出矩阵与 podman/AMD compose 模板见 `references/mineru.md`，可复制文件是 `templates/mineru-podman.Dockerfile` 与 `templates/mineru-podman.compose.yaml`；网络选型（pasta/veth）与 rootless 设备权限细节见 `references/mineru.md` 的「podman compose 要点」。
 
 ---
 

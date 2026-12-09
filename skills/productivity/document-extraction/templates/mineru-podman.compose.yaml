@@ -1,0 +1,70 @@
+# MinerU 4.x / AMD GPU (RADV Vulkan) / rootless podman
+# 官方 compose 是 NVIDIA + vLLM(CUDA)，AMD 必须自建镜像。
+#
+# mkdir -p data/mineru work && podman compose build && podman compose up -d
+# -> http://127.0.0.1:7860
+
+services:
+  mineru-webui:
+    image: localhost/mineru:4
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: mineru-webui
+    restart: unless-stopped
+    # Podman 默认让 entrypoint 成为 PID 1，而 Linux 的 PID 1 会忽略"自己没装 handler"的信号。
+    # mineru-kit 4.2.3 没有 SIGTERM handler（gradio 又在非主线程起 uvicorn，uvicorn 的
+    # capture_signals 直接 no-op），所以 stop 只能干等 grace 期满再 SIGKILL。
+    # init: true -> catatonit 当 PID 1（podman-compose 翻译成 --init），转发 SIGTERM 后
+    # mineru-kit 走默认动作立即退出。需要宿主有 catatonit（podman 一般自带）。
+    init: true
+    stop_grace_period: 30s
+    # 单服务必须显式指定 pasta：不写的话 compose 会建 <project>_default bridge，
+    # bridge 需要 veth，内核没有 CONFIG_VETH 时直接 EOPNOTSUPP。
+    # 需要 podman >= 5.0 且宿主有 pasta 二进制（net-misc/passt）。
+    network_mode: pasta
+    ports:
+      - "127.0.0.1:7860:7860"
+    environment:
+      MINERU_HOME: /data/mineru
+      MINERU_MODEL_SOURCE: "${MINERU_MODEL_SOURCE:-modelscope}"
+      MINERU_MODEL_SMALL_BACKEND: "auto"     # Linux 下 ONNX 走 WebGPU(Vulkan)
+      MINERU_MODEL_ONNX_DEVICE: "auto"
+      MINERU_MODEL_VLM_ENGINE: "llama-cpp"
+      MINERU_LLAMA_CPP_BACKEND: "auto"       # 有 Vulkan 用 GPU，否则回退 CPU
+      # RADV 未过 Khronos 一致性认证，每个 Vulkan instance 都会往 stderr 打
+      # "WARNING: radv is not a conformant Vulkan implementation, testing use only."
+      # 源码 vk_util.c::vk_warn_non_conformant_implementation() 读取此开关，只影响这句提示。
+      MESA_VK_IGNORE_CONFORMANCE_WARNING: "1"
+      HOME: /root
+    command:
+      - webui
+      - --server-name
+      - 0.0.0.0          # pasta 模式下 podman 的 -p 需要容器内绑 0.0.0.0
+      - --server-port
+      - "7860"
+    volumes:
+      - ./data/mineru:/data/mineru
+      - ./work:/work
+    devices:
+      - /dev/dri:/dev/dri
+    # rootless 必需；rootful 删掉
+    group_add:
+      - keep-groups
+    ipc: host
+    # SELinux 主机报 device 标签拒绝时启用
+    # security_opt:
+    #   - label=disable
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:7860/ >/dev/null || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 600s
+
+# 对外 API 的替代形态（podman-compose 不支持 profiles；别把两套都 up，会加载两份 VLM）：
+#   mineru-router: command [router, --host, 0.0.0.0, --port, "8002",
+#                           --local-gpus, auto, --worker-tier, standard,
+#                           --worker-concurrency, "1"]   # 只有它挂 /dev/dri
+#   mineru-webui : command [webui, ..., --api-url, http://mineru-router:8002]
+#                  depends_on: {mineru-router: {condition: service_healthy}}

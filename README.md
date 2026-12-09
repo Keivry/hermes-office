@@ -12,6 +12,8 @@ A `nousresearch/hermes-agent`-based Docker image bundled with:
 - [Bun](https://bun.sh/)
 - [ClawMem](https://github.com/yoloshii/ClawMem)
 - [RTK](https://github.com/rtk-ai/rtk) (Rust Token Killer) — CLI proxy that reduces LLM token consumption by 60–90% on terminal commands, with Hermes plugin auto-enabled
+- [Chrome for Testing](https://googlechromelabs.github.io/chrome-for-testing/) + [chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp) — pinned headless browser and its MCP server, baked into the image at version-free paths
+- Hermes plugins vendored into the image — `hermes-lcm`, `clawmem`, `rtk-rewrite` all ship from `/opt/hermes/plugins/` and are discovered as `bundled`
 - Common CLI utilities: `gh` (GitHub CLI), `jq`/`yq`, `less`, `wget`, `sqlite3` (official tools zip, pinned to match the base image's bundled libsqlite3 — Debian's CLI mismatches `/usr/local/lib` and refuses to run), `git-lfs`, network diagnostics (`dig`/`nslookup`/`host`, `ss`/`ip`, `netstat`, `nc`, `traceroute`, `mtr`), `rsync`, `lsof`, `strace`, `zip`/`zstd`, `tree`, `file`
 - image-bundled Hermes companion skills for the office/document toolchain
 
@@ -22,14 +24,14 @@ This repository reuses the same GitHub Actions build/publish pattern as `Keivry/
 ### OfficeCLI
 - Installed as a standalone binary at `/usr/local/bin/officecli`
 - Available directly on `PATH`
-- Current pinned version in `Dockerfile`: `v1.0.163`
+- Current pinned version in `Dockerfile`: `v1.0.164`
 
 ### PPT Master
 - Extracted to `/opt/tools/ppt-master`
 - Python virtual environment created at `/opt/tools/ppt-master/.venv`
 - Dependencies installed from `requirements.txt`
 - `libcairo2-dev` + `pkg-config` are included because the current `svglib` dependency chain may pull `rlpycairo` / `pycairo` during install
-- Current pinned version in `Dockerfile`: `v6.10.1`
+- Current pinned version in `Dockerfile`: `v6.11.0`
 
 ### ImageMagick
 - Installed from the distro package as `imagemagick`
@@ -38,10 +40,10 @@ This repository reuses the same GitHub Actions build/publish pattern as `Keivry/
 ### Docling
 - Installed into `/opt/tools/docling/.venv`
 - Exposed on `PATH` via `ENV PATH="/opt/tools/docling/.venv/bin:${PATH}"`
-- Current pinned version in `Dockerfile`: `2.155.0`
+- Current pinned version in `Dockerfile`: `2.157.0`
 - Installed in two steps for stability:
   1. install exact pinned CPU wheels for `torch==2.14.1+cpu` and `torchvision==0.29.1+cpu`
-  2. install `docling==2.155.0` from the normal Python package index
+  2. install `docling==2.157.0` from the normal Python package index
 - The upstream Hermes base image sets `[tool.uv] exclude-newer` in `/opt/hermes/pyproject.toml` (3 days as of `v1.0.0`); the Dockerfile runs uv installs from `/tmp` to bypass that freshness window for docling and other PyPI installs (docling `2.157.0` was uploaded 2026-12-08, inside the window, so the bypass is what makes the pin installable)
 - Since base `v0.21.6` the base image deliberately keeps `uv` off `PATH` (its PM store resolves the pinned binary for dependency preparation only); the Dockerfile re-exposes that same binary via a `/usr/local/bin/uv` symlink for the build and drops the shim once the tool venvs are assembled, so the published image ships no installer on `PATH`
 - Current image installs the base `docling` package (not the optional VLM extras)
@@ -68,8 +70,8 @@ This repository reuses the same GitHub Actions build/publish pattern as `Keivry/
 ### ClawMem
 - Installed globally as `clawmem` at `/usr/local/bin/clawmem` (installed with npm `--prefix /usr/local`; the base image resolves `node` out of its own PM store, so npm's implicit global prefix no longer points at `/usr/local`)
 - Current pinned version in `Dockerfile`: `0.43.8`
-- The Hermes memory provider plugin is staged under `/opt/tools/clawmem-plugin`
-- On container start, the s6 cont-init.d hook syncs that plugin into `$HERMES_HOME/plugins/clawmem`
+- The Hermes memory provider plugin is vendored at `/opt/hermes/plugins/clawmem` (discovered as `bundled`): the image copies the npm package's `src/hermes/` payload there **after** the `patches/clawmem/*.patch` roster is applied, so a future patch that touches the plugin payload is picked up
+- A same-named plugin under `$HERMES_HOME/plugins/` is archived to `$HERMES_HOME/plugins-retired/` on boot — a user copy outranks a bundled one and would silently shadow the image version. There is no per-boot re-copy any more, so local edits to the plugin survive image updates only until the next retirement.
 - The image defaults to **external-model / remote-GPU** style operation:
   - `CLAWMEM_SERVE_MODE=external`
   - `CLAWMEM_NO_LOCAL_MODELS=true`
@@ -86,12 +88,30 @@ The image now vendors companion skills under `skills/productivity/` and copies t
 Bundled image-specific skills:
 - `document-tool-router`
 - `officecli`
-- `document-extraction`
+- `document-extraction` — includes the MinerU 4.x section plus `references/mineru.md` and the podman/AMD templates (`templates/mineru-podman.*`)
 - `imagemagick-cli`
 - `pdf-tools`
 - `presentation-tools`
 
 This keeps natural-language routing aligned with the actual toolchain in the image, instead of depending on ad-hoc local skills in `/opt/data/skills`.
+
+### Keeping bundled skills in sync (do this on every component bump)
+
+These skills are authored on the runtime host first and copied here, so the two
+trees drift. Before cutting a release:
+
+```bash
+python3 scripts/check_skill_drift.py            # or --json
+#   in sync          -> nothing to do
+#   DRIFT / RUNTIME NEWER -> copy runtime -> repo, then ship
+#   ARCHIVED at runtime   -> informational: the runtime curated it away while
+#                            the image still ships it on purpose
+```
+
+Exit status is 1 only when the repo is behind the runtime, so it is safe to wire
+into a local pre-push step. When it reports drift: sync the files, then update the
+list above and any doc that names the changed skill (this README, plus the skill
+itself if it references image paths).
 
 > **分工约定**：官方 Hermes 镜像自带的 `docx` / `xlsx` / `pdf` skills 负责**从零创建**文档（docx-js / openpyxl / reportlab、PDF AcroForm 表单、Word redlining）；本镜像的 `officecli` / `pdf-tools` 负责**编辑已有文件**（DOM 式精确编辑、PDF 工程操作 qpdf/pdfcpu/nano-pdf）。`document-tool-router` 路由卡按此分工路由。
 
@@ -111,6 +131,50 @@ The image adds these packages beyond the official Hermes base image:
 
 Docling-specific Python artifacts are pinned in the Dockerfile rather than installed from floating latest releases, for reproducible builds.
 
+## Hermes plugin installation model
+
+The image ships **three Hermes plugins, all with the same model**: the image owns
+the code, the data volume owns the state, and a volume copy of the same plugin is
+retired on boot so it can never shadow the image version.
+
+**Bundled plugin locations**
+
+- `hermes-lcm` → `/opt/hermes/plugins/hermes-lcm` — upstream tarball at `LCM_PIN`, then `patches/lcm/001-003` (single-writer guard, migration write avoidance, store self-heal)
+- `clawmem` → `/opt/hermes/plugins/clawmem` — the `src/hermes/` payload of the pinned `clawmem` npm package, copied after `patches/clawmem/*.patch` (which target the TypeScript half, not the plugin)
+- `rtk-rewrite` → `/opt/hermes/plugins/rtk-rewrite` — upstream tarball at `RTK_PLUGIN_PIN`; the plugin is the `pre_tool_call` hook that actually invokes `rtk rewrite`, so it ships with the `rtk` binary
+
+**Discovery precedence is why retirement is mandatory.** `resolve_manifest_winners`
+resolves project > user > bundled: a leftover `$HERMES_HOME/plugins/<name>` wins
+over the bundled copy, and the image's patches/versions silently stop applying.
+`docker/cont-init.d/05-plugin-vendor-retire` therefore moves any such directory to
+`$HERMES_HOME/plugins-retired/<name>-<timestamp>` (archived, never deleted) and
+prunes the matching entry from `$HERMES_HOME/plugins/.install-metadata.json` —
+without that prune, `hermes plugins update` would reinstall a catalog copy on top
+of the bundled one and re-introduce the shadow on the next restart.
+
+**Expected state after a boot**
+
+```bash
+hermes plugins list | grep -E 'hermes-lcm|clawmem|rtk-rewrite'   # source: bundled
+ls /opt/data/plugins-retired/                                    # archived volume copies
+ls /opt/data/plugins/hermes-lcm /opt/data/plugins/clawmem 2>/dev/null  # must not exist
+```
+
+Enabling is still config-driven: `plugins.enabled` in `config.yaml` keeps the
+names `hermes-lcm`, `clawmem`, `rtk-rewrite`. `clawmem` additionally needs
+`memory.provider: clawmem`, and `rtk-rewrite` is enabled by
+`03-hermes-office-setup` on boot.
+
+**What this replaced**
+
+- `clawmem` used to be re-copied from `/opt/tools/clawmem-plugin` into
+  `$HERMES_HOME/plugins/clawmem` on **every** boot: image-owned content with a
+  `user` identity, so every local edit was discarded and provenance was wrong.
+- `rtk-rewrite` used to be a catalog install into the data volume, so a rebuilt
+  image never updated it and a **fresh volume had no RTK hook at all** until
+  someone ran `hermes plugins install`.
+- `hermes-lcm` was already bundled; the two above were aligned to it.
+
 ## Runtime environment
 
 Environment variables baked into the image:
@@ -127,9 +191,9 @@ Environment variables baked into the image:
 - `CLAWMEM_NO_LOCAL_MODELS=true`
 - `INDEX_PATH=/opt/data/state/clawmem/index.sqlite`
 - `CLAWMEM_FOCUS_ROOT=/opt/data/state/clawmem/sessions`
-- `HERMES_CLAWMEM_PLUGIN_SOURCE=/opt/tools/clawmem-plugin`
-- `HERMES_CLAWMEM_SYNC_PLUGIN=true`
 - `HERMES_CLAWMEM_AUTOSTART_SERVE=true`
+- `CHROME_BIN=/opt/tools/chrome/chrome`
+- `CHROME_DEVTOOLS_MCP_BIN=/opt/tools/chrome-devtools-mcp/bin/chrome-devtools-mcp`
 
 ## ClawMem integration model
 
@@ -251,6 +315,75 @@ rtk gain                     # token savings dashboard
 - If the plugin is not loaded, verify `~/.hermes/config.yaml` has `rtk-rewrite` under `plugins.enabled`
 - The plugin is designed to **fail open** — if RTK binary is missing, times out, or crashes, the original command runs unchanged
 - Check Hermes logs for lines mentioning `rtk_hermes` or `rtk-rewrite`
+
+## Chrome for Testing + chrome-devtools-mcp
+
+The headless browser stack is **image-owned**. It used to live on the data volume
+(`$HERMES_HOME/home/.local/...`), where a fresh volume had to re-download 414 MB
+and every browser upgrade meant editing `config.yaml`, restarting the MCP watchdog
+and hoping the version-numbered CfT path matched.
+
+**What ships**
+
+- `/opt/tools/chrome/chrome` — Chrome for Testing `CHROME_VERSION` (default `159.0.8154.59`), unpacked from the official CfT zip, SHA256-verified at build (`CHROME_SHA256`)
+- `/opt/tools/chrome-devtools-mcp/bin/chrome-devtools-mcp` — npm `chrome-devtools-mcp@CHROME_DEVTOOLS_MCP_VERSION` (default `1.15.0`)
+- Both are re-exported as `CHROME_BIN` / `CHROME_DEVTOOLS_MCP_BIN`
+
+Neither path carries a version number, on purpose: that is what made the old
+wiring break on every upgrade.
+
+**config.yaml wiring**
+
+`mcp_servers.chrome-devtools` needs:
+
+```yaml
+mcp_servers:
+  chrome-devtools:
+    command: /opt/tools/chrome-devtools-mcp/bin/chrome-devtools-mcp
+    args:
+      - --headless
+      - --userDataDir=/opt/data/state/chrome-profile
+      - --executablePath=/opt/tools/chrome/chrome
+      - --no-usage-statistics
+      - --no-page-id-routing
+      - --chromeArg=--no-sandbox
+      - --chromeArg=--disable-gpu
+    timeout: 120
+    idle_timeout_seconds: 900
+```
+
+`--userDataDir` stays on the volume: the profile (cookies, logins) is state, not
+image content.
+
+`docker/cont-init.d/06-chrome-devtools-config` migrates an existing config on
+boot, and only when it finds the old wiring — a `command` or `--executablePath`
+that still lives under `$HERMES_HOME/home/.local/`. A deliberately different
+browser/MCP path is left alone, a config that already matches is a no-op, and the
+pre-migration file is kept as `config.yaml.before-chrome-migrate-<timestamp>`.
+The one rewrite goes through PyYAML, so comments in `config.yaml` are lost on that
+single migration (same trade-off `03-hermes-office-setup` already makes for
+`plugins.enabled`).
+
+**Upgrading the browser**
+
+1. `CHROME_VERSION=...` from the [CfT last-known-good](https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions.json) `Stable` channel
+2. download `https://storage.googleapis.com/chrome-for-testing-public/<version>/linux64/chrome-linux64.zip` once and take its `sha256sum` → `CHROME_SHA256`
+3. `CHROME_DEVTOOLS_MCP_VERSION` from `npm view chrome-devtools-mcp version`
+4. rebuild, `docker compose pull && up -d`, then in the container:
+   `/opt/tools/chrome/chrome --version` and `/opt/tools/chrome-devtools-mcp/bin/chrome-devtools-mcp --version`
+
+**Reclaiming the old volume copy**
+
+After the first boot with this image the volume copies are unused; deleting all
+three frees ~427 MB:
+
+```bash
+rm -rf /opt/data/home/.local/bin/chrome-devtools-mcp \
+       /opt/data/home/.local/lib/node_modules/chrome-devtools-mcp \
+       /opt/data/home/.local/share/chromium
+```
+
+The migration prints this hint once when it finds them.
 
 ## Custom providers fronting the OpenCode relay (session affinity)
 
@@ -384,6 +517,20 @@ curl http://127.0.0.1:7438/health
 # If CLAWMEM_API_TOKEN is set:
 # curl -H "Authorization: Bearer <clawmem-api-token>" http://127.0.0.1:7438/health
 ```
+
+## Release checklist (every version bump)
+
+Run these in order; each one has caught a real regression at least once.
+
+1. **Bump the ARGs** in `Dockerfile` (base `HERMES_AGENT_VERSION` first — everything else is verified against it).
+2. **Verify each new artifact before committing**: release asset URLs return 302/200, filenames unchanged, SHA256 taken from a **downloaded file** (not a pipe), npm package still contains the paths this Dockerfile copies (`clawmem/src/hermes/`, `chrome-devtools-mcp` bin), CfT zip hash recomputed, archive layout for ppt-master unchanged.
+3. **Re-anchor the patch rosters** (`patches/*.patch`) on a pristine tree of the new pins:
+   `patch -p1 --dry-run` must exit 0 for every patch in `patches/`, `patches/lcm/` and `patches/clawmem/`. A failing patch is the retirement signal for a fix that landed upstream.
+4. **Check skill drift and sync**: `python3 scripts/check_skill_drift.py`; copy any "DRIFT / RUNTIME NEWER" skill from the runtime into `skills/`.
+5. **Update this README**: the pinned version shown for every bumped component, the bundled-skill list if skills changed, and any path/ENV this change moved (`/opt/tools/...`, `CHROME_*`, `HERMES_CLAWMEM_*`).
+6. **Scan for stale strings** after the bump: `grep -rn "<old-version>" .` across `Dockerfile`, `README.md`, `deploy/`, and the bundled `skills/` tree — several files pin versions independently.
+7. **Push, then read the CI log** for the patch-application lines and the component version echoes; a green run alone does not prove the patches landed (see the assertions in the build layer).
+8. **Deploy and self-check in the container**: `hermes plugins list` shows `hermes-lcm` / `clawmem` / `rtk-rewrite` as `bundled`, `${CHROME_BIN} --version`, `${CHROME_DEVTOOLS_MCP_BIN} --version`, `hermes plugins` never reports a `user` copy of those three, and `config.yaml`'s `mcp_servers.chrome-devtools` points at `/opt/tools/...`.
 
 ## Build and publish
 
