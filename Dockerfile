@@ -1,42 +1,69 @@
-# Base tag: v0.23.6 (released 2026-12-02T05:35Z) -- the patch rollup over v0.23.5: 2,533
-# non-merge commits / 4,998 files (+165,466/-103,936), 586 merged PRs and 974 closed issues
-# (measured at a6d60eda2aa6). Upstream again ships a stub release and defers the curated notes
-# to v0.24.0. The release text names two setup-visible moves: Feishu/Lark, QQ Bot, DingTalk and
-# Weixin leave core for plugins (existing homes auto-install), and the ByteRover/RetainDB memory
-# providers are removed. Neither removes a patch target. What DID move this window is internal
-# module layout -- `toolsets.py` -> `tools/toolsets.py`, `tools/mcp_tool*.py` -> the `tools/mcp/`
-# package, `tools/write_approval.py` -> `approval/write_approval.py`, and `cron/scheduler.py`
-# growing into `cron/scheduler_*.py` modules -- so seven patches were re-anchored (008, 011, 035,
-# 039, 040, 041, 043); behaviour is unchanged. The real-apply below confirms all 18 apply at
-# offset 0 / fuzz 0 on a pristine v0.23.6 tree. 045 was added later the same day WITHOUT a base
-# bump (roster 18 -> 19) and applies fuzz 0 on that same tag; see its block below.
-# `nousresearch/hermes-agent:v0.23.6` multi-arch index digest
-# sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b (read back from the
-# registry over the Docker Hub manifest API: pull token -> HEAD /v2/.../manifests/v0.23.6 with
+# Base tag: v1.0.0 — "The Olympus Release" (released 2026-12-08T12:23Z). Since v0.23.0:
+# ~22,110 commits / ~5,345 merged PRs / ~18,380 files (+1,562,000 / -442,000) / ~3,340 issues
+# closed. Unlike v0.23.1-v0.23.6 (stub notes deferred to v0.24.0), this one ships a curated
+# 100 KB release body, so drift was checked against named changes, not guessed.
+#
+# Setup-visible moves named by the release (none removes a patch target):
+#   * Feishu/Lark, Weixin, QQ Bot, DingTalk, WeCom and Yuanbao left core for plugins (existing
+#     homes auto-install). This deployment configures none of them.
+#   * ByteRover and RetainDB moved out of core to Labs plugins.
+#   * Slash commands consolidated: /reload-mcp -> `/reload mcp`, /reload-skills -> `/reload
+#     skills`; /verbose absorbs the detail commands and /loop absorbs /heartbeat. Retired names
+#     still reply with the new spelling, so nothing in this deployment's prompts breaks.
+#   * Webhook signatures: the body-only X-Webhook-Signature header is now rejected (401) even
+#     from loopback; senders must use X-Webhook-Signature-V2 + X-Webhook-Timestamp. Nothing here
+#     posts generic webhooks.
+#   * Subagents no longer stop at a step cap by default (`delegation.max_iterations` restores
+#     one); local dashboard/serve chats now run in the profile gateway unless
+#     `dashboard.sessions: legacy`; new installs start at login (Docker is unchanged).
+#   * `SessionDB` / `hermes_state` are gone from core, replaced by a stand-in that warns once and
+#     is removed in v0.27.0. No volume-installed plugin here imports them (checked: plugins/ has
+#     zero references), and v1.0.0 itself still ships the stand-in.
+#
+# The move that matters for this repo is the MCP subsystem rewrite: `tools/mcp/registration.py`
+# and `tools/mcp/discovery.py` are gone (the package is now connection / manager / handlers /
+# runtime / store / schema / transport / models / policy / events / errors / elicitation / auth),
+# and `cron/scheduler.py` grew further. Two patches were therefore RE-ANCHORED (040, 043) and
+# TWO WERE RETIRED:
+#   * 041 (cron revive scheduled servers) — v1.0.0's manager._select_new_servers() already wakes
+#     every configured server whose session is None (`runtime._signal_reconnect` + a reconnect
+#     loop that re-registers tools). 041's initiation side is upstream now; its diagnostic log
+#     line and its "wait for the wake to land" intent live on inside re-anchored 040.
+#   * 042 (pm: mark pnpm build-only) — upstream added `build_only = True` to `class Pnpm` and a
+#     `build_only` field to pm/package.py ("a build-stage tool the sealed runtime images
+#     deliberately ship without"), which is exactly what 042 emulated with `optional = True`.
+# 15 patches re-apply unchanged at offset 0 / fuzz 0. The real apply below confirms all 17 apply
+# in lexicographic order on a pristine v1.0.0 tree with zero .rej/.orig.
+#
+# `nousresearch/hermes-agent:v1.0.0` multi-arch index digest
+# sha256:0e964bd756f03328d591d12e5457259fdc494f014defc800dfe36798f9d392a8 (read back from the
+# registry over the Docker Hub manifest API: pull token -> HEAD /v2/.../manifests/v1.0.0 with
 # the manifest.list accept header -> docker-content-digest), so this pin and the promoted
-# release image cannot drift apart. v0.23.5's index digest was sha256:bc79a80f...; the same
+# release image cannot drift apart. v0.23.6's index digest was sha256:0baca7f8...; the same
 # read-back is the cheapest way to re-verify a bump.
 #
 # Base runtime, read from pm/lock.json of the tagged tree: python 3.14.9 (build 20261021),
-# node v26.12.1, npm 12.2.2, uv 0.13.5, pnpm 12.15.0 -- IDENTICAL to v0.23.5. The base
-# Dockerfile is NOT byte-identical this time: the only build-affecting change is that the
-# python_deps stage now installs `--extra matrix-e2ee` beside `--extra matrix` (encrypted Matrix
-# rooms keep working), which the inherited image handles for us. Nothing in the two tool venvs
-# below depends on it.
-# [tool.uv] exclude-newer is STILL "3 days", so the /tmp installs below still bypass it.
-# SQLITE_AUTOCONF_VERSION is STILL 3530400, so the sqlite CLI pin below is untouched.
+# node v26.12.1, npm 12.2.2, uv 0.13.5, pnpm 12.15.0 -- IDENTICAL to v0.23.6, so every absolute
+# interpreter path inside the volume venvs stays valid. [tool.uv] exclude-newer is STILL
+# "3 days" (the /tmp installs below still bypass it) and SQLITE_AUTOCONF_VERSION is STILL
+# 3530400 (the sqlite CLI pin below is untouched). Config schema is STILL 56, so
+# `hermes config migrate` runs ZERO steps on this bump.
+#
+# Component pins bumped on this bump: officecli v1.0.163 -> v1.0.164, gh v2.106.0 -> v2.106.1,
+# ppt-master v6.10.1 -> v6.11.0, docling 2.155.0 -> 2.157.0. Held: pdfcpu 0.16.4, bun 1.4.5,
+# clawmem 0.43.8 (all latest) and rtk v1.1.0 (v1.3.0 musl still SIGILLs on this no-AVX host).
 
-ARG HERMES_AGENT_VERSION=v0.23.6
+ARG HERMES_AGENT_VERSION=v1.0.0
 ARG HERMES_OFFICE_VERSION=${HERMES_AGENT_VERSION}
 FROM nousresearch/hermes-agent:${HERMES_AGENT_VERSION}
 
 ARG DEBIAN_FRONTEND=noninteractive
-ARG OFFICECLI_VERSION=v1.0.163
+ARG OFFICECLI_VERSION=v1.0.164
 ARG OFFICECLI_ASSET=officecli-linux-x64
 ARG OFFICECLI_REPO=iOfficeAI/OfficeCli
-ARG PPT_MASTER_VERSION=v6.10.1
+ARG PPT_MASTER_VERSION=v6.11.0
 ARG PPT_MASTER_ARCHIVE_URL=https://github.com/hugohe3/ppt-master/archive/refs/tags/${PPT_MASTER_VERSION}.tar.gz
-ARG DOCLING_VERSION=2.155.0
+ARG DOCLING_VERSION=2.157.0
 ARG TORCH_CPU_WHL=https://download.pytorch.org/whl/cpu/torch-2.14.1%2Bcpu-cp313-cp313-manylinux_2_28_x86_64.whl#sha256=331fa474e26e428e2e6af1143b2fdab19cee492d7d21897b8899ce1c14755662
 ARG TORCHVISION_CPU_WHL=https://download.pytorch.org/whl/cpu/torchvision-0.29.1%2Bcpu-cp313-cp313-manylinux_2_28_x86_64.whl#sha256=7b27accfa545169ad070efb8a6679b25d63acc8513bbc0c05937c3ce94c13ea5
 ARG PDFCPU_VERSION=0.16.4
@@ -68,7 +95,7 @@ ARG CLAWMEM_VERSION=0.43.8
 ARG RTK_VERSION=v1.1.0
 ARG RTK_ASSET=rtk-oss-x86_64-unknown-linux-musl.tar.gz
 ARG RTK_ASSET_SHA256=4dec94a64035e08189ae82fd5408fe4ae9ae27a665fc07e3e3ec3c4c2d8e8a3e
-ARG GH_VERSION=v2.106.0
+ARG GH_VERSION=v2.106.1
 ARG GH_ASSET=gh_2.106.0_linux_amd64.tar.gz
 ARG GH_ASSET_URL=https://github.com/cli/cli/releases/download/${GH_VERSION}/${GH_ASSET}
 # Official sqlite3 CLI matching the base image's bundled libsqlite3 3.53.4 in
@@ -241,6 +268,31 @@ RUN uv pip install --python /opt/hermes/.venv/bin/python --no-cache-dir \
 # so its patches live in patches/clawmem/ and are applied against the installed
 # package root by the "ClawMem package patches" step further down. The glob
 # here cannot match them.
+#
+# As of v1.0.0 (2026-12-09 sweep) the roster is 17 patches: this bump RETIRED TWO and
+# RE-ANCHORED TWO, and every other file re-applied unchanged.
+#   RETIRED 041 (cron revive scheduled servers): v1.0.0's manager._select_new_servers() wakes
+#     every configured server whose session is None (runtime._signal_reconnect) and
+#     connection.run() re-registers tools on the way back. 041's initiation half is upstream;
+#     its diagnostic scope log and its "wait for the wake" intent moved INTO re-anchored 040,
+#     so no behaviour is lost.
+#   RETIRED 042 (pm: mark pnpm build-only): upstream's `class Pnpm` now carries
+#     `build_only = True` and pm/package.py has a `build_only` field documented as "optional on
+#     a sealed install" -- the exact drift() exemption 042 faked with `optional = True`.
+#   RE-ANCHORED 040 and 043 onto the rewritten MCP package: tools/mcp/registration.py and
+#     tools/mcp/discovery.py no longer exist (the 13-module package replaced them), so 040 now
+#     ships cron/scheduler_mcp.py::wait_for_ready() against tools.mcp.models/store/manager and
+#     043's stale-sweep predicate moved to tools/mcp/handlers.py
+#     (_register_connected_into_current_scope).
+#   UNCHANGED 15 (007, 008, 011, 014, 015, 016, 018, 032, 035, 036, 037, 038, 039, 044, 045):
+#     re-checked against the tag, not the issue tracker -- the cited PRs are still unmerged
+#     (#77100, #85285, #85713, #138896, #99680 closed-not-merged; #133799, #146765, #109061
+#     open) and each patch's mechanism is still absent from the tagged source.
+#   Verified: every patch `patch -p1` real-applied in lexicographic order on a pristine v1.0.0
+#     tarball -> rc=0, zero .rej/.orig, 23 touched .py files py_compile clean under python
+#     3.14.9; 040 additionally unit-checked on the applied tree (no servers -> immediate;
+#     readiness at +0.3s -> returns after one poll; never ready -> bounded by the deadline and
+#     WARNed naming the server; probe raising -> non-fatal).
 #
 # As of v0.22.1 (2026-10-14) the roster was 9 patches: 033 was RETIRED on that bump (see the
 # v0.22.1 sweep block below -- upstream main's 357986e58 + 3d8dfc1da landed the same fix, and

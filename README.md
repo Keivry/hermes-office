@@ -42,7 +42,7 @@ This repository reuses the same GitHub Actions build/publish pattern as `Keivry/
 - Installed in two steps for stability:
   1. install exact pinned CPU wheels for `torch==2.14.1+cpu` and `torchvision==0.29.1+cpu`
   2. install `docling==2.155.0` from the normal Python package index
-- The upstream Hermes base image sets `[tool.uv] exclude-newer` in `/opt/hermes/pyproject.toml` (3 days as of `v0.23.6`); the Dockerfile runs uv installs from `/tmp` to bypass that freshness window for docling and other PyPI installs (docling `2.155.0` was uploaded 2026-11-30, inside the window, so the bypass is what makes the pin installable)
+- The upstream Hermes base image sets `[tool.uv] exclude-newer` in `/opt/hermes/pyproject.toml` (3 days as of `v1.0.0`); the Dockerfile runs uv installs from `/tmp` to bypass that freshness window for docling and other PyPI installs (docling `2.157.0` was uploaded 2026-12-08, inside the window, so the bypass is what makes the pin installable)
 - Since base `v0.21.6` the base image deliberately keeps `uv` off `PATH` (its PM store resolves the pinned binary for dependency preparation only); the Dockerfile re-exposes that same binary via a `/usr/local/bin/uv` symlink for the build and drops the shim once the tool venvs are assembled, so the published image ships no installer on `PATH`
 - Current image installs the base `docling` package (not the optional VLM extras)
 
