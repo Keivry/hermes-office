@@ -1,0 +1,91 @@
+diff --git a/store.py b/store.py
+index 7ebfc41..03721a6 100644
+--- a/store.py
++++ b/store.py
+@@ -1752,6 +1752,19 @@ class MessageStore:
+             conn.close()
+             self._conn = None
+ 
++    def reopen(self) -> None:
++        """Drop the cached connection and reopen the database (self-heal path).
++
++        A live connection that starts reporting ``disk I/O error`` or
++        ``database disk image is malformed`` is usually holding a ``-wal``/
++        ``-shm`` inode that another process replaced underneath it. A fresh
++        connection re-reads whatever is on disk now instead of the dangling
++        inode, so one retry can restore ingest without a process restart.
++        """
++        self.close()
++        self._conn = None
++        self._init_db()
++
+     def __del__(self) -> None:  # pragma: no cover - defensive resource cleanup
+         try:
+             self.close()
+diff --git a/engine.py b/engine.py
+index 58d6f4e..3e36d2b 100644
+--- a/engine.py
++++ b/engine.py
+@@ -1579,6 +1588,43 @@ class LCMEngine(CompactionMixin, ResetStateMixin, ReconcileMixin, AuxiliarySessi
+     def _record_ingest_success(self) -> None:
+         self._consecutive_ingest_failures = 0
+ 
++    def _self_heal_store_after_db_error(self, error: Exception) -> bool:
++        """Reopen the store once after a SQLite-level failure.
++
++        ``disk I/O error`` / ``database disk image is malformed`` from a live
++        connection usually means the ``-wal``/``-shm`` inodes were replaced
++        under us by another process. A fresh connection re-reads the current
++        files instead of the dangling inode, so a single retry often restores
++        ingest — without it, one bad moment degrades LCM until the next
++        gateway restart.
++        """
++        try:
++            import sqlite3
++        except Exception:  # pragma: no cover
++            return False
++        if not isinstance(error, sqlite3.DatabaseError):
++            return False
++        if getattr(self, "_self_heal_inflight", False):
++            return False
++        store = getattr(self, "_store", None)
++        if store is None or not hasattr(store, "reopen"):
++            return False
++        self._self_heal_inflight = True
++        try:
++            store.reopen()
++            self._last_self_heal_error = f"{type(error).__name__}: {error}"
++            self._last_self_heal_time = time.time()
++            logger.warning(
++                "LCM store self-heal: reopened database after %s: %s",
++                type(error).__name__, error,
++            )
++            return True
++        except Exception as heal_error:
++            logger.warning("LCM store self-heal failed: %s", heal_error)
++            return False
++        finally:
++            self._self_heal_inflight = False
++
+     def _record_ingest_failure(self, where: str, error: Exception) -> None:
+         """Track a swallowed ingest error so it is operator-visible.
+ 
+@@ -1841,6 +1887,18 @@ class LCMEngine(CompactionMixin, ResetStateMixin, ReconcileMixin, AuxiliarySessi
+                     self._session_id, len(messages), self._ingest_cursor,
+                 )
+             except Exception as e:
++                if self._self_heal_store_after_db_error(e):
++                    try:
++                        self._ingest_messages(messages)
++                        self._record_ingest_success()
++                        self._clear_foreground_rebind_candidate_if_bound_session_confirmed()
++                        logger.info(
++                            "Per-turn ingest OK after self-heal: session=%s msgs=%d cursor=%d",
++                            self._session_id, len(messages), self._ingest_cursor,
++                        )
++                        return
++                    except Exception as retry_error:
++                        e = retry_error
+                 self._record_ingest_failure("per-turn ingest()", e)
+ 
+     def _is_retry_worthy_leaf_summary_error(self, exc: Exception) -> bool:

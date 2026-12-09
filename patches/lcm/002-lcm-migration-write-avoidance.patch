@@ -1,0 +1,24 @@
+diff --git a/db_bootstrap.py b/db_bootstrap.py
+index 7bf28cd..8ae2c95 100644
+--- a/db_bootstrap.py
++++ b/db_bootstrap.py
+@@ -3105,6 +3105,7 @@ def run_versioned_migrations(conn: sqlite3.Connection) -> None:
+ 
+     refuse_schema_version_too_new(conn)
+     current_version = get_schema_version(conn)
++    entry_version = current_version
+     if current_version < 2:
+         mark_migration_step_complete(conn, "v2_external_content_fts_triggers")
+         current_version = 2
+@@ -3135,4 +3136,10 @@ def run_versioned_migrations(conn: sqlite3.Connection) -> None:
+     # feature materialized lazily by VectorStore (recorded via the named
+     # ``embeddings_v1`` marker), so a disabled install stays at v5 with no
+     # embedding tables and the numeric counter is free for the temporal train.
+-    set_schema_version(conn, current_version)
++    # Only write when the version actually advanced. The UPSERT below used to
++    # run on every MessageStore construction — i.e. in every process that loads
++    # the plugin, including throwaway `hermes tools list` runs — which put a
++    # real write on the shared WAL database and, on a stale WAL index,
++    # corrupted the `metadata` btree (sqlite_autoindex_metadata_1).
++    if current_version != entry_version:
++        set_schema_version(conn, current_version)

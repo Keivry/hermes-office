@@ -1,0 +1,204 @@
+diff --git a/owner_lease.py b/owner_lease.py
+new file mode 100644
+index 0000000..e8f6983
+--- /dev/null
++++ b/owner_lease.py
+@@ -0,0 +1,146 @@
++"""Single-writer ownership lease for the LCM SQLite database.
++
++Why this exists
++---------------
++The LCM store is a WAL database. Only one *live* process may own it; every
++other Hermes process that happens to load this plugin (one-shot ``hermes -z``,
++``hermes send``, ``hermes tools list``, cron scripts, ad-hoc python that builds
++an ``AIAgent``) must not open it at all. When such a guest opens the same WAL
++database the consequences are not theoretical:
++
++* ``MessageStore._init_db()`` runs DDL and ``run_versioned_migrations()``, so a
++  guest performs a real write (``set_schema_version`` UPSERT into ``metadata``)
++  on every single start — on a shared/stale WAL index that is how btree pages
++  get corrupted (observed: ``sqlite_autoindex_metadata_1``,
++  ``btreeInitPage() returns error code 11``);
++* when the guest closes last, SQLite checkpoints and unlinks ``-wal``/``-shm``
++  underneath the owner, whose cached fds become dangling — every later
++  ``clone_for_agent()`` then fails with ``disk I/O error`` /
++  ``database disk image is malformed`` and LCM silently degrades to the
++  built-in compressor.
++
++The lease
++---------
++``<db>.owner`` is a small JSON record ``{pid, starttime, boot_id}``:
++
++* ``starttime`` is field 22 of ``/proc/<pid>/stat`` (clock ticks since boot),
++  which — unlike the pid — is never reused, so a recycled pid cannot impersonate
++  a dead owner;
++* ``boot_id`` guards against /proc reuse after a reboot.
++
++A process is the **owner** when the lease is missing, unreadable, stale (the
++recorded process is gone or the boot id differs), or names this very process.
++Otherwise it is a **guest** and the plugin refuses to register the engine.
++
++Escape hatch: ``LCM_ALLOW_SHARED=1`` disables the guard (e.g. a deliberately
++shared read-only inspection run). Ownership is best-effort: if the lease cannot
++be written (read-only HOME, exotic fs) the engine still starts.
++"""
++
++from __future__ import annotations
++
++import json
++import os
++from pathlib import Path
++from typing import Optional
++
++LEASE_SUFFIX = ".owner"
++ALLOW_SHARED_ENV = "LCM_ALLOW_SHARED"
++
++
++def database_path_for(config, hermes_home: str = "") -> Path:
++    """Mirror ``LCMEngine._resolve_db_path`` without importing the engine."""
++    configured = getattr(config, "database_path", "") or ""
++    if configured:
++        return Path(configured)
++    if hermes_home:
++        return Path(hermes_home) / "lcm.db"
++    return Path.home() / ".hermes" / "lcm.db"
++
++
++def lease_path(db_path: Path) -> Path:
++    return Path(str(db_path) + LEASE_SUFFIX)
++
++
++def _boot_id() -> str:
++    try:
++        return Path("/proc/sys/kernel/random/boot_id").read_text().strip()
++    except OSError:
++        return ""
++
++
++def _starttime(pid: int) -> Optional[str]:
++    """Field 22 of /proc/<pid>/stat (``comm`` may contain spaces/parens)."""
++    try:
++        data = Path(f"/proc/{pid}/stat").read_text()
++    except OSError:
++        return None
++    rest = data[data.rfind(")") + 2:].split()
++    return rest[19] if len(rest) > 19 else None
++
++
++def self_identity() -> dict:
++    pid = os.getpid()
++    return {"pid": pid, "starttime": _starttime(pid) or "", "boot_id": _boot_id()}
++
++
++def _alive(record: dict) -> bool:
++    pid = record.get("pid")
++    if not isinstance(pid, int) or pid <= 0:
++        return False
++    recorded_boot = str(record.get("boot_id") or "")
++    current_boot = _boot_id()
++    if recorded_boot and current_boot and recorded_boot != current_boot:
++        return False
++    recorded_start = str(record.get("starttime") or "")
++    if not recorded_start:
++        return False
++    return _starttime(pid) == recorded_start
++
++
++def read_lease(db_path: Path) -> Optional[dict]:
++    try:
++        return json.loads(lease_path(db_path).read_text())
++    except (OSError, ValueError):
++        return None
++
++
++def claim_ownership(db_path: Path) -> bool:
++    """Record this process as the owner (atomic replace, best-effort)."""
++    if os.environ.get(ALLOW_SHARED_ENV, "").strip().lower() in {"1", "true", "yes", "on"}:
++        # A deliberately shared run must never steal the lease from the owner.
++        return False
++    target = lease_path(db_path)
++    tmp = target.with_name(f"{target.name}.tmp{os.getpid()}")
++    record = self_identity()
++    record["database"] = str(db_path)
++    try:
++        tmp.write_text(json.dumps(record))
++        os.chmod(tmp, 0o600)
++        os.replace(tmp, target)
++        return True
++    except OSError:
++        try:
++            tmp.unlink()
++        except OSError:
++            pass
++        return False
++
++
++def guest_reason(config, hermes_home: str = "") -> str:
++    """Return a human-readable reason when this process must stay a guest."""
++    if os.environ.get(ALLOW_SHARED_ENV, "").strip().lower() in {"1", "true", "yes", "on"}:
++        return ""
++    db_path = database_path_for(config, hermes_home)
++    record = read_lease(db_path)
++    if not record:
++        return ""
++    me = self_identity()
++    if record.get("pid") == me["pid"] and record.get("starttime") == me["starttime"]:
++        return ""
++    if not _alive(record):
++        return ""
++    return (
++        f"database {db_path} is owned by pid={record.get('pid')} "
++        f"(starttime={record.get('starttime')}); set {ALLOW_SHARED_ENV}=1 to override"
++    )
+diff --git a/__init__.py b/__init__.py
+index 98f19e8..383c96b 100644
+--- a/__init__.py
++++ b/__init__.py
+@@ -393,6 +393,27 @@ def register(ctx):
+         import os
+         hermes_home = os.environ.get("HERMES_HOME", os.path.expanduser("~/.hermes"))
+ 
++    # ── single-writer guard ────────────────────────────────────────────────
++    # A live owner of this database (normally the gateway) means this process
++    # is a throwaway guest: one-shot CLI, cron script, ad-hoc AIAgent. Guests
++    # must not open the shared WAL database — their DDL/migrations write into
++    # it and their close unlinks the owner's live -wal/-shm.
++    try:
++        from .owner_lease import guest_reason
++    except ImportError:  # pragma: no cover - loaded as a top-level module
++        from owner_lease import guest_reason
++
++    guest = ""
++    try:
++        guest = guest_reason(config, hermes_home)
++    except Exception:  # never let the guard break plugin registration
++        guest = ""
++    if guest:
++        logger.info(
++            "LCM plugin running as guest — context engine not registered (%s)", guest
++        )
++        return
++
+     engine = LCMEngine(config=config, hermes_home=hermes_home)
+ 
+     # Register as the context engine (replaces ContextCompressor)
+diff --git a/engine.py b/engine.py
+index 58d6f4e..3e36d2b 100644
+--- a/engine.py
++++ b/engine.py
+@@ -612,6 +612,15 @@ class LCMEngine(CompactionMixin, ResetStateMixin, ReconcileMixin, AuxiliarySessi
+         self._assertion_extraction_last_model = ""
+ 
+         db_path = self._resolve_db_path(hermes_home)
++        try:
++            try:
++                from .owner_lease import claim_ownership
++            except ImportError:  # pragma: no cover - loaded as a top-level module
++                from owner_lease import claim_ownership
++
++            claim_ownership(db_path)
++        except Exception:
++            pass  # best-effort: a lease write failure must not block the owner
+         self._bind_storage(db_path, hermes_home)
+ 
+         self._session_id: str = ""

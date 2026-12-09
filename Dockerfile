@@ -1476,6 +1476,71 @@ RUN set -eux; \
     grep -q 'normalizeRemoteLlmReasoningEffort(process.env.CLAWMEM_LLM_REASONING_EFFORT)' "$CLAWMEM_PKG/src/clawmem.ts"; \
     CLAWMEM_ASSERT_FILE="$CLAWMEM_PKG/src/llm.ts" bun -e 'const t=new Bun.Transpiler({loader:"ts"});const {exports}=t.scan(await Bun.file(process.env.CLAWMEM_ASSERT_FILE).text());for(const n of ["getExpansionLlamaCpp","getExpansionFallbackLlamaCpp"]){if(!exports.includes(n)){console.error(`assertion FAILED: ${n} not exported`);process.exit(1)}}console.log("assertion OK: query lane + failover exported")'
 
+# ── hermes-lcm plugin: vendored + patched (single-writer guard) ────────────
+# Upstream: https://github.com/stephenschoettler/hermes-lcm  pin 74fada6
+# (plugin.yaml 1.0.0-rc.1). Verified 2026-12-09.
+#
+# Why vendored: the plugin used to live only in the data volume
+# (/opt/data/plugins/hermes-lcm), where *every* Hermes process that loaded it
+# — `hermes tools list`, `hermes send`, `hermes -z`, cron scripts, ad-hoc
+# AIAgent builders — opened the gateway's live WAL database. MessageStore's
+# constructor runs DDL + run_versioned_migrations() (a real UPSERT write into
+# `metadata`), and a guest's close unlinks the owner's -wal/-shm. Observed
+# damage (2026-12-09): `sqlite_autoindex_metadata_1` btreeInitPage() error 11,
+# dangling sidecars under the gateway, LCM silently degraded to the built-in
+# compressor for hours.
+#
+# Image-owned so it is patchable at build time like patches/clawmem/. The
+# data-volume copy is retired on boot by
+# docker/cont-init.d/05-hermes-lcm-vendor-retire — a user plugin of the same
+# name SHADOWS a bundled one (resolve_manifest_winners: project > user >
+# bundled), so leaving it would silently defeat these patches.
+#
+# patches/lcm/:
+#   001  owner lease: only the live owner opens/migrates the DB; any other
+#        process registers no context engine (built-in compressor) instead.
+#   002  skip the redundant `set_schema_version` UPSERT when the version did
+#        not advance — that write ran in every process loading the plugin.
+#   003  reopen the store once on sqlite3.DatabaseError instead of degrading
+#        until the next gateway restart.
+# Drop condition: retire 001-003 once upstream ships an owner/guest split that
+# stops a second process from migrating the shared WAL database. Re-anchor
+# (`patch -p1 --dry-run` on a pristine tree) on every LCM_PIN bump.
+ARG LCM_PIN=74fada6e753812060708a8928069461d5c367609
+RUN set -eux; \
+    curl -fsSL "https://codeload.github.com/stephenschoettler/hermes-lcm/tar.gz/${LCM_PIN}" -o /tmp/lcm.tar.gz; \
+    mkdir -p /tmp/lcm-src; \
+    tar -xzf /tmp/lcm.tar.gz -C /tmp/lcm-src --strip-components=1; \
+    mkdir -p /opt/hermes/plugins/hermes-lcm; \
+    cp -a /tmp/lcm-src/. /opt/hermes/plugins/hermes-lcm/; \
+    rm -rf /opt/hermes/plugins/hermes-lcm/.github \
+           /opt/hermes/plugins/hermes-lcm/bench \
+           /opt/hermes/plugins/hermes-lcm/benchmarking \
+           /opt/hermes/plugins/hermes-lcm/benchmarks \
+           /opt/hermes/plugins/hermes-lcm/tests \
+           /opt/hermes/plugins/hermes-lcm/.ruff_cache; \
+    rm -rf /tmp/lcm-src /tmp/lcm.tar.gz
+COPY patches/lcm/ /tmp/lcm-patches/
+# Apply + assert: `patch -p1` rc=0 only proves the text matched, so the guards
+# below also prove each behavioural change is present and the module compiles.
+RUN set -eux; \
+    for p in /tmp/lcm-patches/*.patch; do \
+        echo "==> Applying $(basename "$p") (hermes-lcm plugin)"; \
+        (cd /opt/hermes/plugins/hermes-lcm && patch -p1 --no-backup-if-mismatch < "$p"); \
+    done; \
+    rm -rf /tmp/lcm-patches; \
+    test -f /opt/hermes/plugins/hermes-lcm/owner_lease.py; \
+    grep -q 'guest_reason' /opt/hermes/plugins/hermes-lcm/__init__.py; \
+    grep -q 'entry_version' /opt/hermes/plugins/hermes-lcm/db_bootstrap.py; \
+    grep -q 'def reopen' /opt/hermes/plugins/hermes-lcm/store.py; \
+    grep -q '_self_heal_store_after_db_error' /opt/hermes/plugins/hermes-lcm/engine.py; \
+    /opt/hermes/.venv/bin/python -m py_compile \
+        /opt/hermes/plugins/hermes-lcm/owner_lease.py \
+        /opt/hermes/plugins/hermes-lcm/__init__.py \
+        /opt/hermes/plugins/hermes-lcm/engine.py \
+        /opt/hermes/plugins/hermes-lcm/store.py \
+        /opt/hermes/plugins/hermes-lcm/db_bootstrap.py
+
 COPY skills/ /opt/hermes/skills/
 # s6-overlay cont-init.d hook: runs after base stage2 setup (01-hermes-setup),
 # handles rtk-rewrite plugin enablement, ClawMem plugin sync, and ClawMem
