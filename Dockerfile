@@ -1598,6 +1598,13 @@ RUN set -eux; \
 # (resolve_manifest_winners: project > user > bundled, so a volume copy wins and
 # would silently defeat the image version).
 #
+# One exception to "under /opt/hermes/plugins/": clawmem is a *memory provider*,
+# and that category is resolved by a different scanner (plugins/memory/
+# find_provider_dir) that only reads <bundled>/memory/<name>, the user plugin
+# dir, and pip entry points — so it goes one level deeper, in the memory slot.
+# rtk-rewrite and hermes-lcm stay at the top level (hook/plugin + context-engine
+# registration both come through the general plugin loader).
+#
 # clawmem: the Hermes plugin is a generated payload inside the clawmem npm
 # package (src/hermes/), so it is copied AFTER the package patches above — if a
 # future patch ever touches src/hermes/, the copy below must stay downstream of
@@ -1605,10 +1612,20 @@ RUN set -eux; \
 # Before this, cont-init erased and re-copied $HERMES_HOME/plugins/clawmem on
 # every boot: the content was image-owned but the identity was `user`, so local
 # edits vanished at each start and `plugins list` reported the wrong provenance.
+#
+# It MUST land in the memory-provider slot, not next to the other plugins.
+# Hermes resolves `memory.provider` through plugins/memory/__init__.py
+# find_provider_dir(), which scans exactly three places: <bundled>/memory/<name>,
+# the data volume's user plugin dir, and pip entry points. A general bundled
+# plugin at /opt/hermes/plugins/clawmem loads fine as a plugin (and patches it
+# as one) but is INVISIBLE to that resolver, so `memory status` reports
+# "configured but not installed" and the agent silently falls back to built-in
+# MEMORY.md/USER.md. Verified against the base tree: find_provider_dir() returns
+# None for the general slot and the dir for the memory slot.
 RUN set -eux; \
-    mkdir -p /opt/hermes/plugins/clawmem; \
-    cp -a /usr/local/lib/node_modules/clawmem/src/hermes/. /opt/hermes/plugins/clawmem/; \
-    test -f /opt/hermes/plugins/clawmem/plugin.yaml
+    mkdir -p /opt/hermes/plugins/memory/clawmem; \
+    cp -a /usr/local/lib/node_modules/clawmem/src/hermes/. /opt/hermes/plugins/memory/clawmem/; \
+    test -f /opt/hermes/plugins/memory/clawmem/plugin.yaml
 
 # rtk-rewrite: the rtk binary alone rewrites nothing — this plugin IS the
 # pre_tool_call hook that shells out to `rtk rewrite`. It used to be a catalog
@@ -1677,9 +1694,9 @@ ENV CLAWMEM_PROFILE=balanced
 ENV CLAWMEM_NO_LOCAL_MODELS=true
 ENV INDEX_PATH=/opt/data/state/clawmem/index.sqlite
 ENV CLAWMEM_FOCUS_ROOT=/opt/data/state/clawmem/sessions
-# The clawmem plugin is vendored at /opt/hermes/plugins/clawmem (bundled); the
-# old HERMES_CLAWMEM_PLUGIN_SOURCE / HERMES_CLAWMEM_SYNC_PLUGIN pair is gone with
-# the per-boot re-copy it drove.
+# The clawmem plugin is vendored at /opt/hermes/plugins/memory/clawmem (bundled
+# memory-provider slot); the old HERMES_CLAWMEM_PLUGIN_SOURCE / SYNC_PLUGIN pair
+# is gone with the per-boot re-copy it drove.
 ENV HERMES_CLAWMEM_AUTOSTART_SERVE=true
 # Stable, version-free paths for the baked browser stack. cont-init
 # 06-chrome-devtools-config rewrites config.yaml's chrome-devtools entry to these.
@@ -1693,7 +1710,7 @@ RUN /opt/tools/ppt-master/.venv/bin/python --version \
     && /opt/tools/docling/.venv/bin/docling --version \
     && bun --version \
     && test -x "${CLAWMEM_BIN}" \
-    && test -f /opt/hermes/plugins/clawmem/plugin.yaml \
+    && test -f /opt/hermes/plugins/memory/clawmem/plugin.yaml \
     && test -f /opt/hermes/plugins/rtk-rewrite/plugin.yaml \
     && test -f /opt/hermes/plugins/hermes-lcm/plugin.yaml \
     && test -x "${CHROME_BIN}" \

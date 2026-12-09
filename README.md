@@ -13,7 +13,7 @@ A `nousresearch/hermes-agent`-based Docker image bundled with:
 - [ClawMem](https://github.com/yoloshii/ClawMem)
 - [RTK](https://github.com/rtk-ai/rtk) (Rust Token Killer) — CLI proxy that reduces LLM token consumption by 60–90% on terminal commands, with Hermes plugin auto-enabled
 - [Chrome for Testing](https://googlechromelabs.github.io/chrome-for-testing/) + [chrome-devtools-mcp](https://github.com/ChromeDevTools/chrome-devtools-mcp) — pinned headless browser and its MCP server, baked into the image at version-free paths
-- Hermes plugins vendored into the image — `hermes-lcm`, `clawmem`, `rtk-rewrite` all ship from `/opt/hermes/plugins/` and are discovered as `bundled`
+- Hermes plugins vendored into the image — `hermes-lcm`, `clawmem`, `rtk-rewrite` all ship from the image and are discovered as `bundled` (`clawmem` in the memory-provider slot, the other two at the plugin root)
 - Common CLI utilities: `gh` (GitHub CLI), `jq`/`yq`, `less`, `wget`, `sqlite3` (official tools zip, pinned to match the base image's bundled libsqlite3 — Debian's CLI mismatches `/usr/local/lib` and refuses to run), `git-lfs`, network diagnostics (`dig`/`nslookup`/`host`, `ss`/`ip`, `netstat`, `nc`, `traceroute`, `mtr`), `rsync`, `lsof`, `strace`, `zip`/`zstd`, `tree`, `file`
 - image-bundled Hermes companion skills for the office/document toolchain
 
@@ -70,7 +70,7 @@ This repository reuses the same GitHub Actions build/publish pattern as `Keivry/
 ### ClawMem
 - Installed globally as `clawmem` at `/usr/local/bin/clawmem` (installed with npm `--prefix /usr/local`; the base image resolves `node` out of its own PM store, so npm's implicit global prefix no longer points at `/usr/local`)
 - Current pinned version in `Dockerfile`: `0.43.8`
-- The Hermes memory provider plugin is vendored at `/opt/hermes/plugins/clawmem` (discovered as `bundled`): the image copies the npm package's `src/hermes/` payload there **after** the `patches/clawmem/*.patch` roster is applied, so a future patch that touches the plugin payload is picked up
+- The Hermes memory provider plugin is vendored at `/opt/hermes/plugins/memory/clawmem` (discovered as `bundled`): the image copies the npm package's `src/hermes/` payload there **after** the `patches/clawmem/*.patch` roster is applied, so a future patch that touches the plugin payload is picked up. It has to sit in the memory-provider slot — `memory.provider` is resolved by `plugins/memory/find_provider_dir()`, which never looks at the general bundled plugin root, so a copy next to `hermes-lcm`/`rtk-rewrite` would load as a plugin while `memory status` still reported "not installed"
 - A same-named plugin under `$HERMES_HOME/plugins/` is archived to `$HERMES_HOME/plugins-retired/` on boot — a user copy outranks a bundled one and would silently shadow the image version. There is no per-boot re-copy any more, so local edits to the plugin survive image updates only until the next retirement.
 - The image defaults to **external-model / remote-GPU** style operation:
   - `CLAWMEM_SERVE_MODE=external`
@@ -140,7 +140,7 @@ retired on boot so it can never shadow the image version.
 **Bundled plugin locations**
 
 - `hermes-lcm` → `/opt/hermes/plugins/hermes-lcm` — upstream tarball at `LCM_PIN`, then `patches/lcm/001-003` (single-writer guard, migration write avoidance, store self-heal)
-- `clawmem` → `/opt/hermes/plugins/clawmem` — the `src/hermes/` payload of the pinned `clawmem` npm package, copied after `patches/clawmem/*.patch` (which target the TypeScript half, not the plugin)
+- `clawmem` → `/opt/hermes/plugins/memory/clawmem` — the `src/hermes/` payload of the pinned `clawmem` npm package, copied after `patches/clawmem/*.patch` (which target the TypeScript half, not the plugin). **The memory slot is not cosmetic:** `memory.provider` resolves through `plugins/memory/find_provider_dir()`, which scans `<bundled>/memory/<name>`, the user plugin dir and pip entry points — a general bundled plugin at `/opt/hermes/plugins/clawmem` loads as a plugin but is invisible to that resolver, so `hermes memory status` reports *not installed* and the agent quietly falls back to built-in `MEMORY.md`/`USER.md`
 - `rtk-rewrite` → `/opt/hermes/plugins/rtk-rewrite` — upstream tarball at `RTK_PLUGIN_PIN`; the plugin is the `pre_tool_call` hook that actually invokes `rtk rewrite`, so it ships with the `rtk` binary
 
 **Discovery precedence is why retirement is mandatory.** `resolve_manifest_winners`
@@ -155,10 +155,15 @@ of the bundled one and re-introduce the shadow on the next restart.
 **Expected state after a boot**
 
 ```bash
-hermes plugins list | grep -E 'hermes-lcm|clawmem|rtk-rewrite'   # source: bundled
-ls /opt/data/plugins-retired/                                    # archived volume copies
+hermes plugins list | grep -E 'hermes-lcm|rtk-rewrite'   # source: bundled
+hermes memory status                                      # Plugin: installed ✓ / available ✓ (clawmem)
+ls /opt/data/plugins-retired/                             # archived volume copies
 ls /opt/data/plugins/hermes-lcm /opt/data/plugins/clawmem 2>/dev/null  # must not exist
 ```
+
+`clawmem` is a memory provider, so it shows up under `hermes memory status`
+rather than in `hermes plugins list` once it is vendored in the memory slot —
+that is the expected shape, not a missing install.
 
 Enabling is still config-driven: `plugins.enabled` in `config.yaml` keeps the
 names `hermes-lcm`, `clawmem`, `rtk-rewrite`. `clawmem` additionally needs
@@ -530,7 +535,7 @@ Run these in order; each one has caught a real regression at least once.
 5. **Update this README**: the pinned version shown for every bumped component, the bundled-skill list if skills changed, and any path/ENV this change moved (`/opt/tools/...`, `CHROME_*`, `HERMES_CLAWMEM_*`).
 6. **Scan for stale strings** after the bump: `grep -rn "<old-version>" .` across `Dockerfile`, `README.md`, `deploy/`, and the bundled `skills/` tree — several files pin versions independently.
 7. **Push, then read the CI log** for the patch-application lines and the component version echoes; a green run alone does not prove the patches landed (see the assertions in the build layer).
-8. **Deploy and self-check in the container**: `hermes plugins list` shows `hermes-lcm` / `clawmem` / `rtk-rewrite` as `bundled`, `${CHROME_BIN} --version`, `${CHROME_DEVTOOLS_MCP_BIN} --version`, `hermes plugins` never reports a `user` copy of those three, and `config.yaml`'s `mcp_servers.chrome-devtools` points at `/opt/tools/...`.
+8. **Deploy and self-check in the container**: `hermes plugins list` shows `hermes-lcm` / `rtk-rewrite` as `bundled`, `hermes memory status` shows the `clawmem` plugin as *installed ✓ available ✓* (it is a memory provider, so it appears there and not in `plugins list`), `${CHROME_BIN} --version`, `${CHROME_DEVTOOLS_MCP_BIN} --version`, `hermes plugins` never reports a `user` copy of those three, and `config.yaml`'s `mcp_servers.chrome-devtools` points at `/opt/tools/...`.
 
 ## Build and publish
 

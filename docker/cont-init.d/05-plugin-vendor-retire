@@ -1,11 +1,18 @@
 #!/command/with-contenv sh
 # 05-plugin-vendor-retire
 #
-# This image vendors three Hermes plugins under /opt/hermes/plugins/ —
-# hermes-lcm, clawmem, rtk-rewrite — and discovers them as `bundled`. A plugin
-# of the same name on the data volume OUTRANKS the bundled copy
-# (resolve_manifest_winners: project > user > bundled), so any leftover volume
-# copy silently defeats the image version, patches included.
+# This image vendors three Hermes plugins — hermes-lcm, clawmem, rtk-rewrite —
+# and discovers them as `bundled`. A plugin of the same name on the data volume
+# OUTRANKS the bundled copy (resolve_manifest_winners: project > user >
+# bundled), so any leftover volume copy silently defeats the image version,
+# patches included.
+#
+# clawmem is a memory provider, and that category has its own scanner
+# (plugins/memory/find_provider_dir) which reads <bundled>/memory/<name>, the
+# user plugin dir and pip entry points — nothing else. So the image keeps it in
+# the memory slot and this script has to look there for the bundled copy; a
+# volume copy still lives at $PLUGINS/clawmem (the user plugin dir), which is
+# exactly the path being retired.
 #
 # Archive, never delete: a locally modified copy stays recoverable at
 # $HERMES_HOME/plugins-retired/<name>-<timestamp>.
@@ -29,8 +36,16 @@ BUNDLED_ROOT="${HERMES_OFFICE_BUNDLED_PLUGINS:-/opt/hermes/plugins}"
 STAMP=$(date +%Y%m%d_%H%M%S)
 retired_any=0
 
+# Image-side location of a vendored plugin. Only clawmem differs (memory slot).
+bundled_dir() {
+    case "$1" in
+        clawmem) printf '%s\n' "$BUNDLED_ROOT/memory/clawmem" ;;
+        *)       printf '%s\n' "$BUNDLED_ROOT/$1" ;;
+    esac
+}
+
 for name in hermes-lcm clawmem rtk-rewrite; do
-    [ -f "$BUNDLED_ROOT/$name/plugin.yaml" ] || continue
+    [ -f "$(bundled_dir "$name")/plugin.yaml" ] || continue
     [ -d "$PLUGINS/$name" ] || continue
     mkdir -p "$RETIRED"
     DEST="$RETIRED/$name-$STAMP"
@@ -44,7 +59,7 @@ done
 # bundled copy) the catalog entry is the only install and must stay.
 bundled_names=""
 for name in hermes-lcm clawmem rtk-rewrite; do
-    [ -f "$BUNDLED_ROOT/$name/plugin.yaml" ] && bundled_names="$bundled_names $name"
+    [ -f "$(bundled_dir "$name")/plugin.yaml" ] && bundled_names="$bundled_names $name"
 done
 if [ -n "$bundled_names" ] && [ -f "$METADATA" ]; then
     python3 - "$METADATA" $bundled_names <<'PY' || echo "vendor-retire: Warning: could not prune .install-metadata.json (continuing)"
