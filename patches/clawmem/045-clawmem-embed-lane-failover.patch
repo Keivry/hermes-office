@@ -1,0 +1,519 @@
+hermes-office local patch — NOT an upstream pull request.
+
+Target: clawmem@0.43.8, applied against the installed npm package root
+(/usr/local/lib/node_modules/clawmem), AFTER 036, 040, 041, 042, 043 and 044.
+
+Why: the EMBED lane was the last lane with no bound and no second address. 041
+gave query expansion a 400ms TCP probe and a long cooldown, 043 gave it a
+failover hop — but `embedRemote()` still had only its 60s post-failure cooldown,
+and nothing before the first attempt. Against a powered-off laptop GPU box that
+means the kernel SYN ladder, measured here through the production REST path:
+
+  POST /retrieve  mode=auto (hybrid)   135.98s   <- embed leg, host powered off
+  POST /retrieve  mode=keyword           0.026s  <- FTS, unaffected
+  serve.log       [embed] Remote embed server unreachable, cooldown 60s
+
+The Hermes memory provider gives up at 5s and reports "ClawMem REST API
+unreachable", so a retrieval that the server WOULD eventually answer looks like
+a dead service. That is the bug this patch closes.
+
+Two independent bounds plus one failover hop, all opt-in and inert unless the
+matching env var is set:
+
+1. Pre-flight TCP probe (llm.ts, remoteEmbedReachable): one net.connect with a
+   hard timer (CLAWMEM_EMBED_PROBE_TIMEOUT_MS, default 400ms). Failure trips a
+   longer cooldown (CLAWMEM_EMBED_COOLDOWN_MS, default 300s) because "the box is
+   off" does not clear in 60s. CLAWMEM_EMBED_PROBE=off disables it.
+2. Deadline fuse (embedRemote / embedRemoteBatch): a hard per-fetch deadline
+   (CLAWMEM_EMBED_DEADLINE_MS, default 8000, 0 disables) for the half-dead case
+   the probe cannot see — TCP accepts, HTTP never answers. When OUR timer fires
+   the lane is parked for the probe cooldown; a caller-supplied abort (the query
+   path's own budget) deliberately does not trip it.
+3. Failover hop (getEmbedFallbackLlamaCpp + embedFallbackLane): when the primary
+   produced a typed failure — unreachable, cooling down, transport error, HTTP
+   error, or deadline — a second, always-on endpoint is tried before the
+   degradation is accepted. A healthy primary costs nothing: the failover
+   instance is only consulted on the failure path. Separate instance means
+   separate probe/cooldown state, so the fallback being down cannot park the
+   primary and vice versa.
+
+Vector-space safety (the part that is not optional): two embedding models must
+never share one index. `acceptFallbackEmbed()` learns the primary's dimension
+and refuses a failover vector of any other size, with a loud message naming the
+cause, unless that host runs the SAME model. In this deployment the index is a
+`vec0` table with `float[2560]` (laptop: zembed-1-Q4_K_M, 2560-dim), so a
+fallback host serving embeddinggemma-300M (768-dim) is refused rather than
+silently scoring nonsense. CLAWMEM_EMBED_DIM pins the expected size when the
+primary has not answered yet (cold start with the laptop off).
+
+Env:
+  CLAWMEM_EMBED_FALLBACK_URL               e.g. http://<always-on-host>:9088
+                                           unset = feature off (stock behaviour)
+  CLAWMEM_EMBED_FALLBACK_MODEL             optional, defaults to CLAWMEM_EMBED_MODEL
+  CLAWMEM_EMBED_FALLBACK_API_KEY           optional, defaults to CLAWMEM_EMBED_API_KEY
+  CLAWMEM_EMBED_FALLBACK_PROBE             "off" disables the failover's own probe
+  CLAWMEM_EMBED_FALLBACK_PROBE_TIMEOUT_MS  default 400
+  CLAWMEM_EMBED_FALLBACK_COOLDOWN_MS       default 300000
+  CLAWMEM_EMBED_FALLBACK_DEADLINE_MS       default 30000 (CPU host: slower than a GPU)
+  CLAWMEM_EMBED_PROBE                      "off" disables the primary's probe
+  CLAWMEM_EMBED_PROBE_TIMEOUT_MS           default 400
+  CLAWMEM_EMBED_COOLDOWN_MS                default 300000
+  CLAWMEM_EMBED_DEADLINE_MS                default 8000 (0 disables)
+  CLAWMEM_EMBED_DIM                        optional expected dimension (e.g. 2560)
+
+Measured with bun against the patched module (real LlamaCpp, fake endpoints):
+  primary dead   + fallback alive    15ms   2560-dim from the fallback
+  primary dead   + no fallback        1ms   null     (stock: 132s SYN ladder)
+  primary alive                      2ms   primary wins, failover never built
+  batch of 3, primary dead            6ms   2560,2560,2560 from the fallback
+  half-dead primary (accept, no reply) 3014ms at DEADLINE=3000 -> fallback
+  same lane, second call              2ms   lane parked, straight to fallback
+  fallback 768-dim vs index 2560     14ms   refused, message names the cause
+
+--- a/src/llm.ts
++++ b/src/llm.ts
+@@ -478,6 +478,26 @@
+    */
+   remoteEmbedModel?: string;
+   /**
++   * hermes-office patch 045: pre-flight reachability probe for the remote embed
++   * lane — patch 041's twin, for the lane whose host is a laptop GPU box.
++   * One TCP connect with a sub-second timer, then a cooldown long enough for
++   * "the box is powered off". null = stock behaviour (no probe).
++   * Env: CLAWMEM_EMBED_PROBE / CLAWMEM_EMBED_PROBE_TIMEOUT_MS / CLAWMEM_EMBED_COOLDOWN_MS
++   */
++  remoteEmbedProbe?: { timeoutMs: number; cooldownMs: number } | null;
++  /**
++   * hermes-office patch 045: hard deadline for ONE embed fetch (ms, 0 = none).
++   * Covers what a TCP probe cannot see: the socket accepts and then never
++   * answers, so the caller waits out its own timeout budget for nothing.
++   * Env: CLAWMEM_EMBED_DEADLINE_MS
++   */
++  remoteEmbedDeadlineMs?: number;
++  /**
++   * hermes-office patch 045: set on the FAILOVER instance only, so the fallback
++   * lane can never fail over again (no recursion).
++   */
++  remoteEmbedNoFallback?: boolean;
++  /**
+    * Remote LLM server URL for text generation (e.g. http://localhost:8089).
+    * When set, generate() calls /v1/chat/completions instead of local node-llama-cpp.
+    */
+@@ -753,6 +773,13 @@
+   private remoteEmbedUrl: string | null;
+   private remoteEmbedApiKey: string | null;
+   private remoteEmbedModel: string;
++  // hermes-office patch 045: embed-lane bounds + failover state.
++  private remoteEmbedProbe: { timeoutMs: number; cooldownMs: number } | null;
++  private remoteEmbedDeadlineMs: number;
++  private remoteEmbedNoFallback: boolean;
++  /** Dimension the PRIMARY lane last returned — a failover vector of another size is refused. */
++  private primaryEmbedDim = 0;
++  private embedFailoverNotifiedUntil = 0;
+   private remoteLlmUrl: string | null;
+   private remoteLlmApiKey: string | null;
+   private remoteLlmModel: string;
+@@ -833,6 +860,9 @@
+     this.remoteEmbedUrl = config.remoteEmbedUrl || null;
+     this.remoteEmbedApiKey = config.remoteEmbedApiKey || null;
+     this.remoteEmbedModel = config.remoteEmbedModel || "embedding";
++    this.remoteEmbedProbe = config.remoteEmbedProbe ?? null;
++    this.remoteEmbedDeadlineMs = config.remoteEmbedDeadlineMs ?? 0;
++    this.remoteEmbedNoFallback = config.remoteEmbedNoFallback ?? false;
+     this.remoteLlmUrl = config.remoteLlmUrl || null;
+     this.remoteLlmApiKey = config.remoteLlmApiKey || null;
+     const normalizedRemoteLlmModel = config.remoteLlmModel?.trim();
+@@ -1105,17 +1135,22 @@
+   async embed(text: string, options: EmbedOptions = {}): Promise<EmbeddingResult | null> {
+     // Remote server or cloud API — preferred path
+     if (this.remoteEmbedUrl && !this.isRemoteEmbedDown()) {
+-      const extraParams = this.getCloudEmbedParams(!!options.isQuery);
+-      const result = await this.embedRemote(text, extraParams, undefined, options.signal, options.context);
+-      if (result) return result;
++      const result = await this.embedRemoteOnly(text, options);
++      if (result) return this.acceptPrimaryEmbed(result);
+       // Cloud providers don't fall back — if API key is set, the user chose cloud
+       if (this.isCloudEmbedding()) return null;
+-      // HTTP/API errors mean the endpoint is reachable; only transport
+-      // failures set cooldown and fall through to local fallback.
+-      if (!this.isRemoteEmbedDown()) return null;
++      // hermes-office patch 045: an endpoint that answers HTTP but not the
++      // embeddings API is exactly what a fallback lane is for. Stock returned
++      // null here and left the caller with nothing.
++      if (!this.isRemoteEmbedDown()) return this.embedFallbackLane(text, options);
+       // Transport failure already set cooldown in embedRemote — fall through
+     }
+ 
++    // hermes-office patch 045: primary lane is in cooldown (or was never
++    // reachable) — the failover lane is tried before any local/degraded path.
++    const failover = await this.embedFallbackLane(text, options);
++    if (failover) return failover;
++
+     // Remote is in cooldown or was never configured — try local fallback
+     if (this.remoteEmbedUrl && this.isRemoteEmbedDown()) {
+       if (process.env.CLAWMEM_NO_LOCAL_MODELS === "true") return null;
+@@ -1148,18 +1183,20 @@
+ 
+     // Remote server or cloud API
+     if (this.remoteEmbedUrl && !this.isRemoteEmbedDown()) {
+-      const extraParams = this.getCloudEmbedParams(false);
+-      const results = await this.embedRemoteBatch(texts, extraParams, undefined, contexts);
++      const results = await this.embedRemoteOnlyBatch(texts, contexts);
+       // If we got at least one result, remote is working
+-      if (results.some(r => r !== null)) return results;
++      if (results.some(r => r !== null)) return this.acceptPrimaryBatch(results);
+       // Cloud providers don't fall back
+       if (this.isCloudEmbedding()) return results;
+-      // HTTP/API errors mean the endpoint is reachable; only transport
+-      // failures set cooldown and fall through to local fallback.
+-      if (!this.isRemoteEmbedDown()) return results;
++      // hermes-office patch 045: failover before giving up on the batch.
++      if (!this.isRemoteEmbedDown()) return this.embedFallbackLaneBatch(texts, contexts);
+       // Transport failure already set cooldown in embedRemoteBatch — fall through
+     }
+ 
++    // hermes-office patch 045: primary lane is in cooldown — try the fallback lane.
++    const batchFailover = await this.embedFallbackLaneBatch(texts, contexts);
++    if (batchFailover.some(r => r !== null)) return batchFailover;
++
+     // Remote is in cooldown or was never configured — try local fallback
+     if (this.remoteEmbedUrl && this.isRemoteEmbedDown()) {
+       if (process.env.CLAWMEM_NO_LOCAL_MODELS === "true") return texts.map(() => null);
+@@ -1344,6 +1381,145 @@
+     );
+   }
+ 
++  /** hermes-office patch 045: trip the embed lane down for a caller-chosen duration. */
++  private markRemoteEmbedDownFor(cooldownMs: number, why: string): void {
++    this.remoteEmbedDownUntil = epochMs(epochNow()) + cooldownMs;
++    this.remoteEmbedFallbackNotifiedUntil = 0;
++    this.noteRemoteFallback(
++      "embed",
++      `[embed] ${why}; embed lane cooling down ${Math.round(cooldownMs / 1000)}s`,
++    );
++  }
++
++  /** hermes-office patch 045: bounded reachability check; true when no probe is configured. */
++  private async remoteEmbedReachable(): Promise<boolean> {
++    const probe = this.remoteEmbedProbe;
++    if (!probe || !this.remoteEmbedUrl) return true;
++    let host: string;
++    let port: number;
++    try {
++      const parsed = new URL(this.remoteEmbedUrl);
++      host = parsed.hostname.replace(/^\[|\]$/g, "");
++      port = Number(parsed.port || (parsed.protocol === "https:" ? 443 : 80));
++    } catch {
++      return true; // malformed URL — let the real call report it
++    }
++    const ok = await probeTcpOnce(host, port, probe.timeoutMs);
++    if (!ok) this.markRemoteEmbedDownFor(probe.cooldownMs, `embed lane endpoint ${host}:${port} unreachable`);
++    return ok;
++  }
++
++  /** hermes-office patch 045: compose a caller signal with this lane's own deadline. */
++  private embedDeadline(signal?: AbortSignal): { signal?: AbortSignal; clear: () => void; timedOut: () => boolean } {
++    const ms = this.remoteEmbedDeadlineMs;
++    if (!(ms > 0)) return { signal, clear: () => {}, timedOut: () => false };
++    const ctl = new AbortController();
++    let fired = false;
++    const timer = setTimeout(() => { fired = true; ctl.abort(new Error(`embed deadline ${ms}ms`)); }, ms);
++    const maybeUnref = timer as unknown as { unref?: () => void };
++    if (typeof maybeUnref?.unref === "function") maybeUnref.unref();
++    const relay = () => ctl.abort();
++    if (signal) {
++      if (signal.aborted) ctl.abort();
++      else signal.addEventListener("abort", relay, { once: true });
++    }
++    return {
++      signal: ctl.signal,
++      timedOut: () => fired,
++      clear: () => {
++        clearTimeout(timer);
++        if (signal) signal.removeEventListener("abort", relay);
++      },
++    };
++  }
++
++  /**
++   * hermes-office patch 045: ONE attempt against this instance's own remote embed
++   * lane — cooldown check, probe, fetch — and nothing else: no failover, no local
++   * fallback. The public wrapper calls it for the primary lane; the failover
++   * instance is called through it too, which is exactly why it cannot recurse.
++   */
++  async embedRemoteOnly(text: string, options: EmbedOptions = {}): Promise<EmbeddingResult | null> {
++    if (!this.remoteEmbedUrl) return null;
++    if (this.isRemoteEmbedDown()) return null;
++    if (!(await this.remoteEmbedReachable())) return null;
++    const extraParams = this.getCloudEmbedParams(!!options.isQuery);
++    return this.embedRemote(text, extraParams, undefined, options.signal, options.context);
++  }
++
++  /** hermes-office patch 045: batch twin of embedRemoteOnly. */
++  async embedRemoteOnlyBatch(texts: string[], contexts?: string[]): Promise<(EmbeddingResult | null)[]> {
++    if (!this.remoteEmbedUrl) return texts.map(() => null);
++    if (this.isRemoteEmbedDown()) return texts.map(() => null);
++    if (!(await this.remoteEmbedReachable())) return texts.map(() => null);
++    const extraParams = this.getCloudEmbedParams(false);
++    return this.embedRemoteBatch(texts, extraParams, undefined, contexts);
++  }
++
++  /** hermes-office patch 045: remember the PRIMARY lane's vector size. */
++  private acceptPrimaryEmbed(result: EmbeddingResult | null): EmbeddingResult | null {
++    if (result?.embedding?.length) this.primaryEmbedDim = result.embedding.length;
++    return result;
++  }
++
++  /** hermes-office patch 045: batch twin of acceptPrimaryEmbed. */
++  private acceptPrimaryBatch(results: (EmbeddingResult | null)[]): (EmbeddingResult | null)[] {
++    const dim = results.find(r => r?.embedding?.length)?.embedding?.length ?? 0;
++    if (dim > 0) this.primaryEmbedDim = dim;
++    return results;
++  }
++
++  /**
++   * hermes-office patch 045: refuse a failover vector whose dimension does not
++   * match the primary's. Two models in one index is not a speed problem, it is a
++   * correctness problem: a 768-dim vector in a float[2560] table is at best an
++   * error and at worst a silent nonsense score.
++   */
++  private acceptFallbackEmbed(result: EmbeddingResult | null, laneUrl?: string): EmbeddingResult | null {
++    if (!result) return null;
++    const configured = Number(process.env.CLAWMEM_EMBED_DIM ?? 0);
++    const expected = configured > 0 ? configured : this.primaryEmbedDim;
++    const dim = result.embedding?.length ?? 0;
++    if (expected > 0 && dim !== expected) {
++      console.error(
++        `[embed] Failover lane returned a ${dim}-dim vector but this index expects ${expected}` +
++        " — refusing to mix vector spaces. Run the SAME embedding model on the fallback host" +
++        " (or set CLAWMEM_EMBED_DIM if the index was rebuilt).",
++      );
++      return null;
++    }
++    const now = epochMs(epochNow());
++    if (now >= this.embedFailoverNotifiedUntil) {
++      this.embedFailoverNotifiedUntil = now + LlamaCpp.REMOTE_COOLDOWN_MS;
++      this.noteRemoteFallback(
++        "embed",
++        `[embed] Primary lane unavailable; serving embeddings from the fallback lane ${laneUrl ?? "unknown"}`,
++      );
++    }
++    return result;
++  }
++
++  /** hermes-office patch 045: try the failover lane, if one is configured. */
++  private async embedFallbackLane(text: string, options: EmbedOptions = {}): Promise<EmbeddingResult | null> {
++    if (this.remoteEmbedNoFallback) return null;
++    const fallback = getEmbedFallbackLlamaCpp();
++    if (!fallback) return null;
++    const result = await fallback.embedRemoteOnly(text, options);
++    return this.acceptFallbackEmbed(result, fallback.remoteEmbedUrl ?? undefined);
++  }
++
++  /** hermes-office patch 045: batch twin of embedFallbackLane. */
++  private async embedFallbackLaneBatch(texts: string[], contexts?: string[]): Promise<(EmbeddingResult | null)[]> {
++    const empty = texts.map(() => null);
++    if (this.remoteEmbedNoFallback) return empty;
++    const fallback = getEmbedFallbackLlamaCpp();
++    if (!fallback) return empty;
++    const results = await fallback.embedRemoteOnlyBatch(texts, contexts);
++    if (!results.some(r => r !== null)) return empty;
++    const accepted = results.map(r => this.acceptFallbackEmbed(r, fallback.remoteEmbedUrl ?? undefined));
++    return accepted.some(r => r !== null) ? accepted : empty;
++  }
++
+   /**
+    * v0.43.5 (BACKLOG 77.1): `clawmem embed`'s startup readiness wait accepted a probe — clear the cooldown and the
+    * HTTP-error streak so the run's next calls go to the server. The notify-once state is left as it is.
+@@ -1646,6 +1822,10 @@
+   private async embedRemote(text: string, extraParams: Record<string, unknown> = {}, retries = 5, signal?: AbortSignal, context = UNSPECIFIED_EMBED_CONTEXT): Promise<EmbeddingResult | null> {
+     if (this.isRemoteEmbedDown()) return null;
+     const input = this.truncateForEmbed(text);
++    // hermes-office patch 045: bound the fetch even when the caller brought no signal.
++    const fuse = this.embedDeadline(signal);
++    signal = fuse.signal;
++    try {
+     for (let attempt = 0; attempt < retries; attempt++) {
+       if (signal?.aborted) return null; // caller deadline already elapsed — do not start another attempt
+       try {
+@@ -1684,6 +1864,16 @@
+         // remote-down cooldown, which would needlessly force local fallback.
+         const name = (error as { name?: string })?.name;
+         if (signal?.aborted || name === "AbortError" || name === "TimeoutError") {
++          // hermes-office patch 045: OUR deadline firing means the host accepted
++          // the connection and then went quiet — park the lane instead of paying
++          // the same budget on every retrieval. A caller-supplied abort (the
++          // query path's own budget) deliberately does NOT trip the lane.
++          if (fuse.timedOut()) {
++            this.markRemoteEmbedDownFor(
++              this.remoteEmbedProbe?.cooldownMs ?? LlamaCpp.REMOTE_COOLDOWN_MS,
++              `embed deadline ${this.remoteEmbedDeadlineMs}ms exceeded`,
++            );
++          }
+           return null;
+         }
+         if (this.isTransportError(error)) {
+@@ -1696,6 +1886,9 @@
+     }
+     console.error("[embed] Remote embed: max retries exceeded (rate limit)");
+     return null;
++    } finally {
++      fuse.clear();
++    }
+   }
+ 
+   /** Token usage from the last successful batch embed call (for adaptive pacing) */
+@@ -1704,6 +1897,10 @@
+   private async embedRemoteBatch(texts: string[], extraParams: Record<string, unknown> = {}, retries = 3, contexts?: string[]): Promise<(EmbeddingResult | null)[]> {
+     if (this.isRemoteEmbedDown()) return texts.map(() => null);
+     const truncated = texts.map(t => this.truncateForEmbed(t));
++    // hermes-office patch 045: bound the batch fetch too — a CPU fallback host
++    // embedding 50 texts is slow, but "slow" still has to end somewhere.
++    const fuse = this.embedDeadline();
++    try {
+     for (let attempt = 0; attempt < retries; attempt++) {
+       try {
+         const body: Record<string, unknown> = { input: truncated, model: this.remoteEmbedModel, ...extraParams };
+@@ -1711,6 +1908,7 @@
+           method: "POST",
+           headers: this.getEmbedHeaders(),
+           body: JSON.stringify(body),
++          signal: fuse.signal,
+         });
+         if (resp.status === 429) {
+           const retryAfter = this.parseRetryAfter(resp);
+@@ -1735,6 +1933,14 @@
+         return parsed.results;
+       } catch (error) {
+         if (isRefusedEmbedResponse(error)) throw error; // the endpoint answered: no cooldown, no fallback
++        // hermes-office patch 045: our own deadline firing parks the lane.
++        if (fuse.timedOut()) {
++          this.markRemoteEmbedDownFor(
++            this.remoteEmbedProbe?.cooldownMs ?? LlamaCpp.REMOTE_COOLDOWN_MS,
++            `embed deadline ${this.remoteEmbedDeadlineMs}ms exceeded`,
++          );
++          return texts.map(() => null);
++        }
+         if (this.isTransportError(error)) {
+           this.markRemoteEmbedDown();
+         } else {
+@@ -1745,6 +1951,9 @@
+     }
+     console.error("[embed] Remote batch embed: max retries exceeded (rate limit)");
+     return texts.map(() => null);
++    } finally {
++      fuse.clear();
++    }
+   }
+ 
+   async generate(prompt: string, options: GenerateOptions = {}): Promise<GenerateResult | null> {
+@@ -2674,6 +2883,9 @@
+       remoteEmbedUrl: embedUrl,
+       remoteEmbedApiKey: embedApiKey,
+       remoteEmbedModel: process.env.CLAWMEM_EMBED_MODEL || undefined,
++      // hermes-office patch 045: bound the primary embed lane (patch 041's twin).
++      remoteEmbedProbe: embedLaneProbe(),
++      remoteEmbedDeadlineMs: embedLaneDeadlineMs(),
+       remoteLlmUrl: process.env.CLAWMEM_LLM_URL || undefined,
+       remoteLlmApiKey: process.env.CLAWMEM_LLM_API_KEY || undefined,
+       remoteLlmModel: process.env.CLAWMEM_LLM_MODEL?.trim() || undefined,
+@@ -2691,6 +2903,87 @@
+   defaultLlamaCpp = llm;
+ }
+ 
++// hermes-office patch 045: the embed lane's FAILOVER instance (see
++// getEmbedFallbackLlamaCpp below). Null unless CLAWMEM_EMBED_FALLBACK_URL is set.
++let embedFallbackLlamaCpp: LlamaCpp | null = null;
++
++/**
++ * hermes-office patch 045: probe settings for an embed lane — patch 041's twin.
++ * `CLAWMEM_EMBED_PROBE=off` (or CLAWMEM_EMBED_FALLBACK_PROBE=off) disables it; the
++ * timeout is deliberately sub-second because its only job is "is the box up",
++ * not "is the model warm".
++ */
++function embedLaneProbe(
++  prefix: "CLAWMEM_EMBED" | "CLAWMEM_EMBED_FALLBACK" = "CLAWMEM_EMBED",
++): { timeoutMs: number; cooldownMs: number } | null {
++  if ((process.env[`${prefix}_PROBE`] ?? "").trim().toLowerCase() === "off") return null;
++  const rawTimeout = Number(process.env[`${prefix}_PROBE_TIMEOUT_MS`] ?? 400);
++  const rawCooldown = Number(process.env[`${prefix}_COOLDOWN_MS`] ?? 300_000);
++  return {
++    timeoutMs: Number.isFinite(rawTimeout) && rawTimeout > 0 ? rawTimeout : 400,
++    cooldownMs: Number.isFinite(rawCooldown) && rawCooldown > 0 ? rawCooldown : 300_000,
++  };
++}
++
++/** hermes-office patch 045: per-fetch deadline for an embed lane (0 disables). */
++function embedLaneDeadlineMs(
++  prefix: "CLAWMEM_EMBED" | "CLAWMEM_EMBED_FALLBACK" = "CLAWMEM_EMBED",
++  fallbackDefault = 8_000,
++): number {
++  const raw = Number(process.env[`${prefix}_DEADLINE_MS`] ?? fallbackDefault);
++  if (!Number.isFinite(raw) || raw < 0) return fallbackDefault;
++  return raw;
++}
++
++/**
++ * hermes-office patch 045: FAILOVER target for the EMBEDDING lane.
++ *
++ * The embed lane is the one whose host is a laptop GPU box, i.e. the one that is
++ * off for hours at a time. Patch 041 bounded the query-expansion lane and patch
++ * 043 gave it a failover; the embed lane was left with a 60s cooldown and no
++ * second address, which on a powered-off host means every retrieval pays the
++ * kernel SYN ladder (measured 136s here) before degrading — and the Hermes
++ * memory provider gives up at 5s, so it sees "unreachable" while the server
++ * would eventually have answered.
++ *
++ * This instance is only consulted after the PRIMARY lane produced a typed
++ * failure, so a healthy laptop costs nothing. It carries its own probe and
++ * cooldown state: the fallback being down must not put the primary into
++ * cooldown, and vice versa.
++ *
++ * IMPORTANT — vector compatibility: the fallback host must run the SAME
++ * embedding model as the primary (same dimension and same vector space). A
++ * different model on the same index yields nonsense similarity, which is why
++ * LlamaCpp.acceptFallbackEmbed() refuses a dimension mismatch.
++ *
++ * Env:
++ *   CLAWMEM_EMBED_FALLBACK_URL        e.g. http://<always-on-host>:9088  (off switch when unset)
++ *   CLAWMEM_EMBED_FALLBACK_MODEL      optional, defaults to CLAWMEM_EMBED_MODEL
++ *   CLAWMEM_EMBED_FALLBACK_API_KEY    optional, defaults to CLAWMEM_EMBED_API_KEY
++ *   CLAWMEM_EMBED_FALLBACK_PROBE      "off" disables the pre-flight probe
++ *   CLAWMEM_EMBED_FALLBACK_PROBE_TIMEOUT_MS  default 400
++ *   CLAWMEM_EMBED_FALLBACK_COOLDOWN_MS       default 300000
++ *   CLAWMEM_EMBED_FALLBACK_DEADLINE_MS       default 30000 (CPU host: slower than a GPU)
++ *   CLAWMEM_EMBED_DIM                 optional expected dimension guard (e.g. 2560)
++ */
++export function getEmbedFallbackLlamaCpp(): LlamaCpp | null {
++  const url = process.env.CLAWMEM_EMBED_FALLBACK_URL?.trim();
++  if (!url) return null;
++  if (!embedFallbackLlamaCpp) {
++    embedFallbackLlamaCpp = new LlamaCpp({
++      remoteEmbedUrl: url,
++      remoteEmbedApiKey: process.env.CLAWMEM_EMBED_FALLBACK_API_KEY?.trim()
++        || process.env.CLAWMEM_EMBED_API_KEY || undefined,
++      remoteEmbedModel: process.env.CLAWMEM_EMBED_FALLBACK_MODEL?.trim()
++        || process.env.CLAWMEM_EMBED_MODEL || undefined,
++      remoteEmbedProbe: embedLaneProbe("CLAWMEM_EMBED_FALLBACK"),
++      remoteEmbedDeadlineMs: embedLaneDeadlineMs("CLAWMEM_EMBED_FALLBACK", 30_000),
++      remoteEmbedNoFallback: true,
++    });
++  }
++  return embedFallbackLlamaCpp;
++}
++
+ // hermes-office patch 040: second, independent instance for the query-expansion
+ // lane (see getExpansionLlamaCpp below). Null unless CLAWMEM_QUERY_URL is set.
+ let expansionLlamaCpp: LlamaCpp | null = null;
+@@ -2719,6 +3012,11 @@
+     await expansionFallbackLlamaCpp.dispose();
+     expansionFallbackLlamaCpp = null;
+   }
++  // hermes-office patch 045: ...and the embed lane's failover target.
++  if (embedFallbackLlamaCpp) {
++    await embedFallbackLlamaCpp.dispose();
++    embedFallbackLlamaCpp = null;
++  }
+ }
+ 
+ /**

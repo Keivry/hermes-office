@@ -228,6 +228,44 @@ Verified working port mapping from production: embedding `9088`, LLM `9089`, rer
 
 If the GPU server is remote, do **not** point these variables at `127.0.0.1` or `localhost` from inside the Hermes container; use the GPU host's reachable private IP or DNS name.
 
+### Embedding failover lane (when the GPU host sleeps)
+
+`patches/clawmem/045-clawmem-embed-lane-failover.patch` gives the embed lane the
+same treatment 041/043 gave query expansion: a pre-flight TCP probe, a per-fetch
+deadline, and an optional second endpoint.
+
+```env
+# Optional. Unset = stock behaviour (no failover, 60s cooldown, no probe).
+CLAWMEM_EMBED_FALLBACK_URL=http://<always-on-host>:9088
+CLAWMEM_EMBED_FALLBACK_DEADLINE_MS=30000   # CPU host: slower than a GPU
+CLAWMEM_EMBED_DIM=2560                     # pin the index dimension (cold start)
+```
+
+What it buys you, measured on the production REST path with the GPU host off:
+
+- before: `POST /retrieve` blocked **135.98s** on the kernel SYN ladder, so the
+  provider's 5s timeout reported `ClawMem REST API unreachable`;
+- after: the probe fails in **~15ms** and the fallback answers, or — with no
+  fallback configured — the lane is parked after the probe and retrieval
+  degrades to FTS in single-digit milliseconds instead of hanging.
+- half-dead host (TCP accepts, HTTP never answers): bounded by
+  `CLAWMEM_EMBED_DEADLINE_MS`, and the lane is then parked for the probe
+  cooldown, so only the first retrieval pays it.
+
+**The fallback host must run the SAME embedding model as the primary.** Vectors
+from two different models are not comparable, and this index is a `vec0` table
+with a fixed `float[N]` column (`float[2560]` in production, from
+`zembed-1-Q4_K_M`). A 768-dim model such as `embeddinggemma-300M` cannot serve
+as the fallback: the patch refuses the vector and logs which dimension it got,
+because the alternative is silent nonsense scores. When the primary has not
+answered yet (cold start with the laptop off), set `CLAWMEM_EMBED_DIM` so the
+guard still knows the target size.
+
+Rerank has no failover variable: REST `/retrieve` and `/search` never rerank
+(only `causal` mode does), and rerank scores are cached under a provider
+identity, so a second reranker is a separate design question rather than a
+one-line env var.
+
 Optional but recommended:
 
 ```env
