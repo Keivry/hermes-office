@@ -266,6 +266,21 @@ Rerank has no failover variable: REST `/retrieve` and `/search` never rerank
 identity, so a second reranker is a separate design question rather than a
 one-line env var.
 
+`patches/clawmem/046-clawmem-failover-notice.patch` is log-only: it makes the
+failover announcement actually appear. In 045 the cooldown notice and the
+"serving from the fallback lane" notice shared one notify-once field, so the
+cooldown line spent the window and the second line was dropped — an operator saw
+*primary is gone* and nothing about requests still being answered. A real
+outage now logs exactly two lines, once per lane trip:
+
+```text
+[embed] embed lane endpoint <primary-embed-host>:9088 unreachable; embed lane cooling down 300s
+[embed] Primary lane unavailable; serving embeddings from the fallback lane http://<always-on-host>:9088
+```
+
+Neither line appears while the primary is healthy, and removing 046 restores the
+previous silent behaviour without touching control flow.
+
 Optional but recommended:
 
 ```env

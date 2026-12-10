@@ -1,0 +1,106 @@
+hermes-office local patch — NOT an upstream pull request.
+
+Target: clawmem@0.43.8, applied against the installed npm package root
+(/usr/local/lib/node_modules/clawmem), AFTER 036, 040, 041, 042, 043, 044 and 045.
+
+Why: 045 gave the embed lane a failover hop, but the line that announces it never
+reaches the log. Both notices share one notify-once field:
+
+  markRemoteEmbedDownFor()          -> noteRemoteFallback("embed", "... cooling down 300s")
+       ^ sets remoteEmbedFallbackNotifiedUntil = now + cooldown
+  acceptFallbackEmbed()             -> noteRemoteFallback("embed", "... serving from the fallback lane")
+       ^ same field, guard `now < remoteEmbedFallbackNotifiedUntil` -> returns, message dropped
+
+Measured on 2026-12-10 against the deployed image (laptop clawmem-embed stopped,
+CLAWMEM_EMBED_FALLBACK_URL pointing at the second host):
+
+  POST /retrieve  mode=hybrid  query=<unique>  571ms  count=5  no `degraded` key
+  POST /retrieve  mode=hybrid  query=<unique>  549ms  count=5  no `degraded` key
+  serve.log      [embed] embed lane endpoint <primary-embed-host>:9088 unreachable; ... cooling down 300s
+
+The vectors were correct and came from the fallback host (no in-process embedder
+is configured), so the FAILOVER worked — only its announcement was missing. That
+matters during an incident: the log said the primary was gone and said nothing
+about requests still being answered, which reads like a half-dead service.
+
+What it changes (log/observability only, no control flow):
+
+1. noteEmbedFailoverActive(): a dedicated emitter that dedupes on
+   embedFailoverNotifiedUntil ONLY, so the cooldown message can no longer spend
+   its window. It keeps the same console.warn/console.error split by loopback so
+   log routing does not change.
+2. acceptFallbackEmbed(): calls that emitter instead of noteRemoteFallback();
+   the dimension guard, the failure-path-only lookup and the returned vector are
+   untouched.
+3. markRemoteEmbedDown() / markRemoteEmbedDownFor(): reset
+   embedFailoverNotifiedUntil, so each NEW outage logs its own single
+   "serving from the fallback lane" line instead of being deduped against the
+   previous outage (the window is LlamaCpp.REMOTE_COOLDOWN_MS = 60s per notice,
+   the cooldown itself is unchanged).
+
+What it does NOT change: no probe, no deadline, no cooldown, no failover routing,
+no dimension policy, no vector math. Removing this patch restores the previous
+silent behaviour and breaks nothing else.
+
+--- a/src/llm.ts
++++ b/src/llm.ts
+@@ -1373,6 +1373,7 @@
+   private markRemoteEmbedDown(): void {
+     this.remoteEmbedDownUntil = epochMs(epochNow()) + LlamaCpp.REMOTE_COOLDOWN_MS;
+     this.remoteEmbedFallbackNotifiedUntil = 0;
++    this.embedFailoverNotifiedUntil = 0;
+     this.noteRemoteFallback(
+       "embed",
+       this.isLoopbackUrl(this.remoteEmbedUrl)
+@@ -1385,6 +1386,7 @@
+   private markRemoteEmbedDownFor(cooldownMs: number, why: string): void {
+     this.remoteEmbedDownUntil = epochMs(epochNow()) + cooldownMs;
+     this.remoteEmbedFallbackNotifiedUntil = 0;
++    this.embedFailoverNotifiedUntil = 0;
+     this.noteRemoteFallback(
+       "embed",
+       `[embed] ${why}; embed lane cooling down ${Math.round(cooldownMs / 1000)}s`,
+@@ -1470,6 +1472,25 @@
+   }
+ 
+   /**
++   * hermes-office patch 046: announce that the fallback embed lane is serving.
++   *
++   * This must NOT go through noteRemoteFallback(): that method dedupes on the
++   * same field the cooldown message uses, and markRemoteEmbedDownFor() has
++   * already spent that window, so the "serving from the fallback lane" line was
++   * silently dropped — an operator saw the cooldown but never learned that
++   * requests were still being answered (measured 2026-12-10: the primary embed
++   * container was stopped, /retrieve kept returning 2560-dim vectors from the
++   * fallback host, and serve.log contained only the cooldown line).
++   */
++  private noteEmbedFailoverActive(message: string): void {
++    const now = epochMs(epochNow());
++    if (now < this.embedFailoverNotifiedUntil) return;
++    this.embedFailoverNotifiedUntil = now + LlamaCpp.REMOTE_COOLDOWN_MS;
++    if (this.isLoopbackUrl(this.remoteEmbedUrl)) console.warn(message);
++    else console.error(message);
++  }
++
++  /**
+    * hermes-office patch 045: refuse a failover vector whose dimension does not
+    * match the primary's. Two models in one index is not a speed problem, it is a
+    * correctness problem: a 768-dim vector in a float[2560] table is at best an
+@@ -1488,14 +1509,9 @@
+       );
+       return null;
+     }
+-    const now = epochMs(epochNow());
+-    if (now >= this.embedFailoverNotifiedUntil) {
+-      this.embedFailoverNotifiedUntil = now + LlamaCpp.REMOTE_COOLDOWN_MS;
+-      this.noteRemoteFallback(
+-        "embed",
+-        `[embed] Primary lane unavailable; serving embeddings from the fallback lane ${laneUrl ?? "unknown"}`,
+-      );
+-    }
++    this.noteEmbedFailoverActive(
++      `[embed] Primary lane unavailable; serving embeddings from the fallback lane ${laneUrl ?? "unknown"}`,
++    );
+     return result;
+   }
+ 

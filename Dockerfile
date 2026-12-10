@@ -1477,7 +1477,8 @@ RUN set -eux; \
 # 040-clawmem-query-expansion-lane, 041-clawmem-query-lane-offline-guard,
 # 042-clawmem-reasoning-effort-off, 043-clawmem-query-lane-failover,
 # 044-clawmem-doctor-probe-reasoning-effort,
-# 045-clawmem-embed-lane-failover.
+# 045-clawmem-embed-lane-failover,
+# 046-clawmem-failover-notice.
 # Numbers are next-free GLOBALLY, not
 # per-roster: 036-039 are already taken by the top-level roster, so the clawmem
 # patch takes 040 rather than a second 037. (036 exists in both rosters by
@@ -1507,11 +1508,14 @@ RUN set -eux; \
 #        reasoning model is not reported as "wrong service on the port";
 #   045  the embed lane has its own probe + deadline fuse and a failover
 #        instance that is only consulted on the failure path, with a
-#        dimension guard so two models can never share one index.
+#        dimension guard so two models can never share one index;
+#   046  the fallback-lane announcement has its own dedupe field, so the
+#        cooldown line can no longer swallow it (log-only; a silent failover
+#        reads like a dead service while it is still answering).
 # The bun check is a real TS parse (Bun.Transpiler.scan), not a second grep, so
 # a hunk that breaks the module syntax dies here too; it never executes the
 # module, so no env/side effects are needed.
-# Retire this block together with patches/clawmem/040-*.patch through 045-*.patch.
+# Retire this block together with patches/clawmem/040-*.patch through 046-*.patch.
 RUN set -eux; \
     CLAWMEM_PKG=/usr/local/lib/node_modules/clawmem; \
     grep -q 'export function getExpansionLlamaCpp' "$CLAWMEM_PKG/src/llm.ts"; \
@@ -1534,6 +1538,9 @@ RUN set -eux; \
     grep -q 'const fuse = this.embedDeadline(' "$CLAWMEM_PKG/src/llm.ts"; \
     grep -q 'return this.acceptFallbackEmbed(result, fallback.remoteEmbedUrl ?? undefined)' "$CLAWMEM_PKG/src/llm.ts"; \
     grep -q 'CLAWMEM_EMBED_FALLBACK_URL' "$CLAWMEM_PKG/src/llm.ts"; \
+    grep -q 'private noteEmbedFailoverActive(message: string)' "$CLAWMEM_PKG/src/llm.ts"; \
+    test "$(grep -c 'noteEmbedFailoverActive' "$CLAWMEM_PKG/src/llm.ts")" -eq 2; \
+    test "$(grep -c 'this.embedFailoverNotifiedUntil = 0;' "$CLAWMEM_PKG/src/llm.ts")" -eq 2; \
     CLAWMEM_ASSERT_FILE="$CLAWMEM_PKG/src/llm.ts" bun -e 'const t=new Bun.Transpiler({loader:"ts"});const {exports}=t.scan(await Bun.file(process.env.CLAWMEM_ASSERT_FILE).text());for(const n of ["getExpansionLlamaCpp","getExpansionFallbackLlamaCpp","getEmbedFallbackLlamaCpp"]){if(!exports.includes(n)){console.error(`assertion FAILED: ${n} not exported`);process.exit(1)}}console.log("assertion OK: query lane + failover + embed failover exported")'
 
 # ── hermes-lcm plugin: vendored + patched (single-writer guard) ────────────
