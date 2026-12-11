@@ -6,6 +6,8 @@ is the **post-upgrade check order** — run it top to bottom after the new image
 
 - Upstream base: `nousresearch/hermes-agent:v1.0.1` (patch release, 2026-12-10)
   (index digest `sha256:46cb0bc70cdcbacd875b6594c28bc57c71b802fb8858742f2661cdc2405268d2`)
+- Published image: `ghcr.io/keivry/hermes-office:v1.0.1` (= `:latest`), index digest
+  `sha256:4d53ef0277024a41d4fce65b0679ba5c35150dbf10d105ce0df816371734939b`
 - Patch roster: **17** (`007, 008, 011, 014, 015, 016, 018, 032, 035, 036, 037, 038, 039, 040,
   043, 044, 045`) — **nothing retired**, **one re-anchored** (011), sixteen unchanged.
   All 17 apply in lexicographic order on a pristine v1.0.1 tree, zero fuzz and zero `.rej/.orig`.
