@@ -1,46 +1,44 @@
-# Base tag: v1.0.1 — patch release (released 2026-12-10T00:41Z). The release body is a
-# 2 KB stub that rolls up the ~311 PRs merged since v1.0.0 and defers the curated notes to
-# v1.1.0, so this sweep was driven by the tagged tree, not by prose:
-# 1,545 commits (measured at 1432f26bd6), 3,044 changed files (+143,078 / -41,776),
-# 311 merged PRs, 179 closed issues. 996 of the commits are `fix`, 226 `test`, 41 `feat`.
-# Top areas: gateway 200, desktop 196, cli 82, mcp 45, agent 43, plugins 38, profiles 30,
-# docker 29, cron 19, skills 19, terminal 19, approval 19, providers 12.
+# Base tag: v1.0.3 — patch release (tagged 2026-12-12T20:35Z, tag commit 0d1146454c). The release
+# body is a 2.7 KB stub that rolls up the ~372 PRs merged since v1.0.2 and defers the curated
+# notes to v1.1.0, so this sweep was driven by the tagged tree, not by prose:
+# 1,744 commits between v1.0.1 and v1.0.3 (1,714 non-merge, measured with `git rev-list --count`
+# on a blobless clone of the tag). Top areas: desktop 341, gateway 182, voice 141,
+# plugin-catalog 141, slack 35, pm 14, cli 15, compression/compaction 16.
 #
-# Nothing setup-visible removes a patch target, and no cited upstream PR merged: marker
-# greps for every patch's mechanism still find none of them in the tagged source
-# (#77100, #85285, #85713, #138896, #99680 remain CLOSED-unmerged; #133799, #146765,
-# #109061 OPEN). One patch needed a RE-ANCHOR:
-#   * 011 — the session lifecycle was refactored: `_set_turn_marker_locked` is gone,
-#     replaced by a CAS-style `_persist_turn_marker(..., expected_token=)` over
-#     `_persist_entry_candidate` (prepare/publish closures). The pid plumbing now lives
-#     inside `_persist_turn_marker` and `mark_turn_active` passes `os.getpid()`.
-#     Zero semantic change.
-# 16 patches re-applied with offsets only (no fuzz). 044 also had its missing
-# `--- a/...` line restored so `git apply --check` can validate the roster as well as
-# `patch -p1` (the build has always used the latter, which tolerated the omission).
-# The real apply below confirms all 17 apply in lexicographic order on a pristine v1.0.1
-# tree with zero .rej/.orig, and the 23 touched .py files compile under python 3.14.9.
+# Nothing setup-visible removes a patch target: no cited upstream PR merged (#77100, #85713,
+# #138896, #99680 remain CLOSED-unmerged; #133799, #146765 are OPEN), and every patch's
+# mechanism is still absent from the tagged source. ONE patch needed a RE-ANCHOR:
+#   * 011 — the import hunk gained upstream's new `gateway.relay.obligation_replay`
+#     import block (relay reply replay). Only the hunk's context lines changed; the added
+#     import and both logic hunks are byte-identical. It used to apply with fuzz 2, which is
+#     how the drift was caught.
+# The other 16 re-applied at fuzz 0. The real apply below confirms all 17 apply in lexicographic
+# order on a pristine v1.0.3 tree with zero .rej/.orig, one marker per patch discriminates
+# (0 in the pristine tree, >0 patched; 014 is a deletion patch and asserts the reverse), ruff
+# F821 is clean on every touched file and the 23 touched .py files compile under python 3.14.9.
 #
-# `nousresearch/hermes-agent:v1.0.1` multi-arch index digest
-# sha256:46cb0bc70cdcbacd875b6594c28bc57c71b802fb8858742f2661cdc2405268d2 (read back from the
-# registry over the Docker Hub manifest API: pull token -> HEAD /v2/.../manifests/v1.0.1 with
+# `nousresearch/hermes-agent:v1.0.3` multi-arch index digest
+# sha256:a573bcc2879965f535d2f4be4dae7165df041f162872afde5ad5d87064682761 (read back from the
+# registry over the Docker Hub manifest API: pull token -> HEAD /v2/.../manifests/v1.0.3 with
 # the manifest.list accept header -> docker-content-digest), so this pin and the promoted
 # release image cannot drift apart.
 #
 # Base runtime, read from pm/lock.json of the tagged tree: python 3.14.9 (build 20261021),
-# node v26.12.1, npm 12.2.2, uv 0.13.5, pnpm 12.15.0 -- IDENTICAL to v1.0.0, so every
-# absolute interpreter path inside the volume venvs stays valid. [tool.uv] exclude-newer is
-# STILL "3 days" (the /tmp installs below still bypass it) and SQLITE_AUTOCONF_VERSION is
-# STILL 3530400 (the sqlite CLI pin below is untouched). Config schema is now 57 (was 56):
-# the 56 -> 57 step unsets `delegation.max_iterations` only when it still equals the old
-# default 250; this deployment sets 150, so the value is kept and the step is a no-op.
+# node v26.12.1, npm 12.2.2, uv 0.13.5, pnpm 12.15.0 -- IDENTICAL to v1.0.1 (and the base
+# Dockerfile is byte-identical between the two tags), so every absolute interpreter path inside
+# the volume venvs stays valid. [tool.uv] exclude-newer is STILL "3 days" (the /tmp installs
+# below still bypass it) and SQLITE_AUTOCONF_VERSION is STILL 3530400 (the sqlite CLI pin below
+# is untouched). Config schema is now 58 (was 57): the 57 -> 58 step pins
+# `voice.voice_chat_mode: chained` on an existing home that never picked an engine, so an
+# upgrade does not silently start billing a live speech-to-speech model. This deployment has no
+# `voice.voice_chat_mode`, so `hermes config migrate` will ADD that key (a no-op behaviourally).
 #
-# Component pins bumped on this bump: docling 2.157.0 -> 2.158.0, gh v2.106.1 -> v2.107.0,
-# chrome-devtools-mcp 1.15.0 -> 1.16.0. Held: officecli v1.0.164, ppt-master v6.11.0,
-# pdfcpu 0.16.4, bun 1.4.5, clawmem 0.43.8, Chrome 159.0.8154.59 (all latest) and rtk
-# v1.1.0 (v1.3.0 musl still SIGILLs on this no-AVX host).
-
-ARG HERMES_AGENT_VERSION=v1.0.1
+# Component pins: NO bumps this round -- officecli v1.0.164, ppt-master v6.11.0, docling
+# 2.158.0, pdfcpu 0.16.4, bun 1.4.5, clawmem 0.43.8, Chrome 159.0.8154.59, chrome-devtools-mcp
+# 1.16.0, gh v2.107.0 are all still the latest release on 2026-12-13, and rtk stays v1.1.0
+# (v1.3.0 musl still SIGILLs on this no-AVX host).
+#
+ARG HERMES_AGENT_VERSION=v1.0.3
 ARG HERMES_OFFICE_VERSION=${HERMES_AGENT_VERSION}
 FROM nousresearch/hermes-agent:${HERMES_AGENT_VERSION}
 
@@ -305,6 +303,27 @@ RUN uv pip install --python /opt/hermes/.venv/bin/python --no-cache-dir \
 # so its patches live in patches/clawmem/ and are applied against the installed
 # package root by the "ClawMem package patches" step further down. The glob
 # here cannot match them.
+#
+# As of v1.0.3 (2026-12-13 sweep) the roster is still 17 patches: this bump RETIRED NOTHING and
+# RE-ANCHORED ONE (011 -- import-context only, see the header).
+#   UNCHANGED 16 (007, 008, 014, 015, 016, 018, 032, 035, 036, 037, 038, 039, 040, 043, 044,
+#     045): re-checked against the tag, not the issue tracker -- every cited item is either
+#     CLOSED-not-merged (#77100, #85713, #138896, #99680) or OPEN (#133799, #146765), and each
+#     patch's discriminator is absent from the pristine v1.0.3 source (007 0 hits, 008 0, 011 0,
+#     016 0, 018 0, 032 0, 035 0, 036 0, 037 0, 038 0, 039 0, 043 0, 044 0, 045 0; 040 creates
+#     cron/scheduler_mcp.py, and 014 is a deletion patch -- it removes the hard-coded
+#     response_format from title_generator.py).
+#   Notable upstream changes that do NOT retire anything: the built-in file tools
+#     (tools/file_tools*.py, tools/fuzzy_match.py, tools/patch_parser.py, ...) were consolidated
+#     into tools/builtin/files/ (#167492, with a hermes_agent/compat move table for old imports);
+#     compression.prepare_ahead now defaults ON (inert here -- context.engine is lcm, so
+#     agent_init's `isinstance(_cc, ContextCompressor)` branch never runs);
+#     compression.codex_responses_native now defaults "auto" (inert here -- it needs provider
+#     openai-codex plus an official Codex base URL).
+#   Verified: 17/17 `patch -p1` real-apply in lexicographic order on a pristine v1.0.3 tarball
+#     -> rc=0, fuzz 0 everywhere, zero .rej/.orig; per-patch marker discrimination checked
+#     against the pristine tree; ruff --select F821 clean on every touched file; the 23 touched
+#     .py files py_compile clean under python 3.14.9.
 #
 # As of v1.0.1 (2026-12-11 sweep) the roster is 17 patches: this bump RETIRED NOTHING and
 # RE-ANCHORED ONE (011).

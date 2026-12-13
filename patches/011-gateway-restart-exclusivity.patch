@@ -1,3 +1,7 @@
+# RE-ANCHORED 2026-12-13 for v1.0.3: the import-context hunk gained the new
+# `gateway.relay.obligation_replay` import block (relay reply replay); only the hunk's
+# context lines changed -- the added import and both logic hunks are byte-identical.
+# (Before this the hunk applied with fuzz 2, which is how a context refresh is detected.)
 # RE-ANCHORED 2026-12-11 for v1.0.1: upstream replaced `_set_turn_marker_locked` with a
 # CAS-style `_persist_turn_marker(..., expected_token=)` over `_persist_entry_candidate`
 # (prepare/publish closures), so the pid plumbing now lives inside `_persist_turn_marker`
@@ -8,9 +12,9 @@ diff --git a/gateway/run_startup.py b/gateway/run_startup.py
 index 0edbd4d6..a3a07467 100644
 --- a/gateway/run_startup.py
 +++ b/gateway/run_startup.py
-@@ -23,6 +23,7 @@ from gateway.delivery import looks_like_telegram_private_chat_id, prime_revived_
- from gateway.platforms.base import BasePlatformAdapter
- from gateway.platforms.event import MessageEvent, MessageType
+@@ -27,6 +27,7 @@ from gateway.relay.obligation_replay import (
+     resolve_obligation_adapter, send_relay_obligation,
+ )
  from gateway.session import SessionSource, build_session_key
 +from gateway.session_lifecycle import active_turn_owner_alive
  from gateway.restart import (
