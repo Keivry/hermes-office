@@ -4,6 +4,14 @@ Written 2026-12-13 with the v1.0.3 sweep. Test evidence lives in the Dockerfile 
 ("Base tag: v1.0.3" + "As of v1.0.3" roster block) and in this repo's git history; this file
 is the **post-upgrade check order** — run it top to bottom after the new image is deployed.
 
+> **Executed 2026-12-14 against the live container** (PID 1 restarted 02:04:55Z):
+> `hermes --version` = v1.0.3 / upstream 0d114645; every patch marker present (014 asserted
+> as a deletion: 0 hits); `_config_version: 58` with `voice.voice_chat_mode: chained` added;
+> all seven plugins loaded incl. `google 1.1.0` and clawmem active; MCP discovery finished
+> and `browser_exec` drove Chromium successfully; cron jobs ran `ok` after the boot;
+> `/opt/data` stayed 0750; `hermes doctor` = all checks passed. No ERROR/CRITICAL lines
+> since boot.
+
 - Upstream base: `nousresearch/hermes-agent:v1.0.3` (patch release, 2026-12-12)
   (index digest `sha256:a573bcc2879965f535d2f4be4dae7165df041f162872afde5ad5d87064682761`)
 - Published image: `ghcr.io/keivry/hermes-office:v1.0.3` (= `:latest`), index digest
@@ -248,11 +256,17 @@ still upstream HEAD.
   so no venv rebuild and no `[tool.uv]` change.
 - `rtk` stays v1.1.0 (no-AVX host), sqlite CLI stays 3530400 (base autoconf pin).
 
-## 12. Known follow-up (not shipped in this bump)
+## 12. hermes-lcm pin policy (decided 2026-12-14)
 
-`ARG LCM_PIN=74fada6e…` (hermes-lcm) is **31 commits behind** upstream HEAD `6d5b9462d`
-(2026-12-08). Relevant fixes: O_PATH chmod of SQLite artifacts so live POSIX locks survive,
-refusing unsafe tightening, hiding disabled-feature tools, cold-follow-up/compaction receipt
-fixes, and "omit ignored message content from logs". All three `patches/lcm/*.patch` still
-apply to HEAD with offsets only. Bumping it is a code change to the context engine, so it
-should get its own bump + verification round rather than ride a base bump.
+**Wait for a release tag — do not bump `LCM_PIN` to upstream HEAD.**
+
+- Current pin: `74fada6e…` (main-branch commit, 2026-12-02, "Merge PR #694 …coerce threshold
+  tokens cap"). The plugin manifest still reports `1.0.0-rc.1`, which is also the newest tag
+  in the repo (`v1.0.0-rc.1`, 2026-09-04, prerelease) — the pin is *newer* than the newest
+  tag, so "match the release" today means "stay where we are".
+- Upstream HEAD `6d5b9462d` (2026-12-08) is 31 commits ahead, but it is unreleased main.
+  The user's call: track a cut release, not a moving branch.
+- Re-check on the next base bump: `gh api repos/stephenschoettler/hermes-lcm/tags` and
+  `…/releases`; if a stable (non-prerelease) tag newer than the pin appears, bump to that
+  tag's commit and re-run `patches/lcm/*.patch` (001/002/003 apply to HEAD with offsets only
+  as of 2026-12-13).
