@@ -4,6 +4,19 @@ Written 2026-12-15 with the v1.0.4 sweep. Test evidence lives in the Dockerfile 
 ("Base tag: v1.0.4" + "As of v1.0.4" roster block) and in this repo's git history; this file
 is the **post-upgrade check order** — run it top to bottom after the new image is deployed.
 
+> **Executed 2026-12-15 against the live container** (PID 1 started 06:08Z, after the
+> 03:44–03:56Z CI build): `hermes --version` = v1.0.4 / upstream 3158e077; every patch marker
+> present (014 asserted as a deletion: 0 hits); `_config_version` 58 → 59 with **no other
+> config diff**; all seven enabled plugins load (google 1.1.0 catalog b39209a8, hermes-lcm
+> 1.0.0-rc.1, rtk-rewrite 1.0.1, security-guidance 0.1.0, disk-cleanup 2.0.0, todo 1.0.0) and
+> clawmem 0.43.8 is active as the memory provider; MCP `chrome-devtools` enabled and
+> `list_pages` answered; all 11 cron jobs' last runs are `ok`; `/opt/data` 750,
+> group/other-writable False; `hermes doctor` = All checks passed; component versions
+> officecli 1.0.165 / docling 2.159.0 / ppt-master 7.1.0 (google-genai 3.9.0) / pdfcpu 0.16.4
+> / bun 1.4.5 / rtk 1.1.0 / gh 2.107.0 / sqlite 3.53.4. Logs since boot show no ERROR (only the
+> SIGTERM shutdown line and the Matrix initial-sync-skip WARNING). Note `plugins.auto_apply`
+> resolves to `true` (new v1.0.4 default) — still undecided whether to pin it false.
+
 - Upstream base: `nousresearch/hermes-agent:v1.0.4` (patch release, tagged 2026-12-14T12:10Z,
   tag commit `3158e0779a`)
   (index digest `sha256:d4d5a7ccb8970eb225a094b96e310c3ab72f7ce271d79e9c54e91b5e7bf2bd7b`)
