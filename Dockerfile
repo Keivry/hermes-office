@@ -1,54 +1,59 @@
-# Base tag: v1.0.3 — patch release (tagged 2026-12-12T20:35Z, tag commit 0d1146454c). The release
-# body is a 2.7 KB stub that rolls up the ~372 PRs merged since v1.0.2 and defers the curated
-# notes to v1.1.0, so this sweep was driven by the tagged tree, not by prose:
-# 1,744 commits between v1.0.1 and v1.0.3 (1,714 non-merge, measured with `git rev-list --count`
-# on a blobless clone of the tag). Top areas: desktop 341, gateway 182, voice 141,
-# plugin-catalog 141, slack 35, pm 14, cli 15, compression/compaction 16.
+# Base tag: v1.0.4 — patch release (tagged 2026-12-14T12:10Z, tag commit 3158e0779a). The release
+# body is a 5 KB rollup of the ~146 PRs merged since v1.0.3 and defers the curated notes to
+# v1.1.0. Measured at 3158e0779add in the release notes: 480 non-merge commits, 1,353 changed
+# files (+59,788 / -14,989), 146 merged PRs, 49 closed issues.
 #
 # Nothing setup-visible removes a patch target: no cited upstream PR merged (#77100, #85713,
-# #138896, #99680 remain CLOSED-unmerged; #133799, #146765 are OPEN), and every patch's
-# mechanism is still absent from the tagged source. ONE patch needed a RE-ANCHOR:
-#   * 011 — the import hunk gained upstream's new `gateway.relay.obligation_replay`
-#     import block (relay reply replay). Only the hunk's context lines changed; the added
-#     import and both logic hunks are byte-identical. It used to apply with fuzz 2, which is
-#     how the drift was caught.
-# The other 16 re-applied at fuzz 0. The real apply below confirms all 17 apply in lexicographic
-# order on a pristine v1.0.3 tree with zero .rej/.orig, one marker per patch discriminates
+# #138896, #99680 remain CLOSED-unmerged; #133799, #146765, #109061 are OPEN), and every patch's
+# mechanism is still absent from the tagged source. TWO patches needed a RE-ANCHOR:
+#   * 011 — gateway/session_lifecycle.py now composes the routing index as
+#     `class SessionLifecycleMixin(SessionStoreHost)` (RoutingIndexState refactor, #168935/#168012)
+#     and the per-field TYPE_CHECKING block is gone; only hunk 1's trailing context line changed.
+#   * 037 — `_chat_messages_to_responses_input` gained upstream's `client_video_read` parameter
+#     (video_read route); only that signature hunk's context grew by one line.
+# The other 15 re-applied at fuzz 0. The real apply below confirms all 17 apply in lexicographic
+# order on a pristine v1.0.4 tree with zero .rej/.orig, one marker per patch discriminates
 # (0 in the pristine tree, >0 patched; 014 is a deletion patch and asserts the reverse), ruff
 # F821 is clean on every touched file and the 23 touched .py files compile under python 3.14.9.
 #
-# `nousresearch/hermes-agent:v1.0.3` multi-arch index digest
-# sha256:a573bcc2879965f535d2f4be4dae7165df041f162872afde5ad5d87064682761 (read back from the
-# registry over the Docker Hub manifest API: pull token -> HEAD /v2/.../manifests/v1.0.3 with
+# `nousresearch/hermes-agent:v1.0.4` multi-arch index digest
+# sha256:d4d5a7ccb8970eb225a094b96e310c3ab72f7ce271d79e9c54e91b5e7bf2bd7b (read back from the
+# registry over the Docker Hub manifest API: pull token -> HEAD /v2/.../manifests/v1.0.4 with
 # the manifest.list accept header -> docker-content-digest), so this pin and the promoted
 # release image cannot drift apart.
 #
 # Base runtime, read from pm/lock.json of the tagged tree: python 3.14.9 (build 20261021),
-# node v26.12.1, npm 12.2.2, uv 0.13.5, pnpm 12.15.0 -- IDENTICAL to v1.0.1 (and the base
-# Dockerfile is byte-identical between the two tags), so every absolute interpreter path inside
-# the volume venvs stays valid. [tool.uv] exclude-newer is STILL "3 days" (the /tmp installs
-# below still bypass it) and SQLITE_AUTOCONF_VERSION is STILL 3530400 (the sqlite CLI pin below
-# is untouched). Config schema is now 58 (was 57): the 57 -> 58 step pins
-# `voice.voice_chat_mode: chained` on an existing home that never picked an engine, so an
-# upgrade does not silently start billing a live speech-to-speech model. This deployment has no
-# `voice.voice_chat_mode`, so `hermes config migrate` will ADD that key (a no-op behaviourally).
+# node v26.12.1, npm 12.2.2, uv 0.13.5, pnpm 12.15.0 -- IDENTICAL to v1.0.3 (pm/lock.json and
+# upstream's Dockerfile are byte-identical between the two tags; the only pyproject change is
+# pytest's faulthandler_timeout), so every absolute interpreter path inside the volume venvs
+# stays valid. [tool.uv] exclude-newer is STILL "3 days" (the /tmp installs below still bypass
+# it) and SQLITE_AUTOCONF_VERSION is STILL 3530400 (the sqlite CLI pin below is untouched).
+# Config schema is now 59 (was 58): the 58 -> 59 step drops a saved deprecated
+# `voice.gpt_live.model: gpt-live-1` so it follows the current default; this deployment has no
+# such key, so `hermes config migrate` only bumps the stamp. New defaults in this tag that need
+# no migrate: agent.audio_input_mode / video_input_mode ("auto"), worktree_min_free_gb 2,
+# goals.max_turns 250, plugins.auto_apply True (WATCH -- plugin auto-apply is ON by default now),
+# security.require_https_downloads False.
 #
-# Component pins: NO bumps this round -- officecli v1.0.164, ppt-master v6.11.0, docling
-# 2.158.0, pdfcpu 0.16.4, bun 1.4.5, clawmem 0.43.8, Chrome 159.0.8154.59, chrome-devtools-mcp
-# 1.16.0, gh v2.107.0 are all still the latest release on 2026-12-13, and rtk stays v1.1.0
-# (v1.3.0 musl still SIGILLs on this no-AVX host).
-#
-ARG HERMES_AGENT_VERSION=v1.0.3
+# Component pins: officecli v1.0.164 -> v1.0.165, ppt-master v6.11.0 -> v7.1.0 (v7 authoring
+# prompt architecture; requirements.txt only raises google-genai to >=3.8.0 on py>=3.11, the
+# script entrypoints the companion skill names are unchanged), docling 2.158.0 -> 2.159.0
+# (docling-slim's torch range is still >=2.2.2,<3 so torch 2.14.1+cpu / torchvision 0.29.1+cpu
+# stay). Unchanged (latest on 2026-12-14): pdfcpu 0.16.4, bun 1.4.5, clawmem 0.43.8, Chrome
+# 159.0.8154.59, chrome-devtools-mcp 1.16.0, gh v2.107.0; rtk stays v1.1.0 (v1.3.0 musl still
+# SIGILLs on this no-AVX host); LCM_PIN stays 74fada6e (no new stable release tag).
+
+ARG HERMES_AGENT_VERSION=v1.0.4
 ARG HERMES_OFFICE_VERSION=${HERMES_AGENT_VERSION}
 FROM nousresearch/hermes-agent:${HERMES_AGENT_VERSION}
 
 ARG DEBIAN_FRONTEND=noninteractive
-ARG OFFICECLI_VERSION=v1.0.164
+ARG OFFICECLI_VERSION=v1.0.165
 ARG OFFICECLI_ASSET=officecli-linux-x64
 ARG OFFICECLI_REPO=iOfficeAI/OfficeCli
-ARG PPT_MASTER_VERSION=v6.11.0
+ARG PPT_MASTER_VERSION=v7.1.0
 ARG PPT_MASTER_ARCHIVE_URL=https://github.com/hugohe3/ppt-master/archive/refs/tags/${PPT_MASTER_VERSION}.tar.gz
-ARG DOCLING_VERSION=2.158.0
+ARG DOCLING_VERSION=2.159.0
 ARG TORCH_CPU_WHL=https://download.pytorch.org/whl/cpu/torch-2.14.1%2Bcpu-cp313-cp313-manylinux_2_28_x86_64.whl#sha256=331fa474e26e428e2e6af1143b2fdab19cee492d7d21897b8899ce1c14755662
 ARG TORCHVISION_CPU_WHL=https://download.pytorch.org/whl/cpu/torchvision-0.29.1%2Bcpu-cp313-cp313-manylinux_2_28_x86_64.whl#sha256=7b27accfa545169ad070efb8a6679b25d63acc8513bbc0c05937c3ce94c13ea5
 ARG PDFCPU_VERSION=0.16.4
@@ -303,6 +308,27 @@ RUN uv pip install --python /opt/hermes/.venv/bin/python --no-cache-dir \
 # so its patches live in patches/clawmem/ and are applied against the installed
 # package root by the "ClawMem package patches" step further down. The glob
 # here cannot match them.
+#
+# As of v1.0.4 (2026-12-14 sweep) the roster is still 17 patches: this bump RETIRED NOTHING and
+# RE-ANCHORED TWO (011, 037 -- context only, see the header).
+#   UNCHANGED 15 (007, 008, 014, 015, 016, 018, 032, 035, 036, 038, 039, 040, 043, 044, 045):
+#     re-checked against the tag, not the issue tracker -- every cited item is either
+#     CLOSED-not-merged (#77100, #85713, #138896, #99680) or OPEN (#133799, #146765, #109061),
+#     and each patch's discriminator is absent from the pristine v1.0.4 source (007 0 hits,
+#     008 0, 011 0, 016 0, 018 0, 032 0, 035 0, 036 0, 037 0, 038 0, 039 0, 044 0, 045 0; 043's
+#     sweep is still in tools/mcp/handlers.py; 040 creates cron/scheduler_mcp.py and 015's
+#     marker is absent from DEFAULT_EXCLUDES; 014 is a deletion patch -- it removes the
+#     hard-coded response_format from title_generator.py).
+#   Files this tag changed inside the patch surface (7 of 23): gateway/session_lifecycle.py,
+#     gateway/session.py and gateway/run_startup.py (RoutingIndexState refactor #168935/#168012),
+#     agent/codex_responses_adapter.py (audio/video_read support, #169299/#169673),
+#     hermes_cli/config_defaults.py (declarative SectionSchema defaults), agent/chat_completion_helpers.py
+#     (audio eviction) and hermes_constants.py (.disk_reserve in LOCAL_RUNTIME_ROOT_DIRS). None of
+#     them touches a patched mechanism: 038/008/014/016/039/045 re-applied at offsets only.
+#   Verified: 17/17 `patch -p1` real-apply in lexicographic order on a pristine v1.0.4 tarball
+#     -> rc=0, fuzz 0 everywhere, zero .rej/.orig; per-patch marker discrimination checked
+#     against the pristine tree; ruff --select F821 clean on every touched file; the 23 touched
+#     .py files py_compile clean under python 3.14.9 (23 files = 22 modified + cron/scheduler_mcp.py).
 #
 # As of v1.0.3 (2026-12-13 sweep) the roster is still 17 patches: this bump RETIRED NOTHING and
 # RE-ANCHORED ONE (011 -- import-context only, see the header).

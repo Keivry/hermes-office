@@ -1,3 +1,7 @@
+# RE-ANCHORED 2026-12-14 for v1.0.4: gateway/session_lifecycle.py now composes the routing
+# index state as `class SessionLifecycleMixin(SessionStoreHost)` (RoutingIndexState refactor,
+# #168935/#168012) and the per-field TYPE_CHECKING block is gone. Only hunk 1's trailing context
+# line changed; the added helper and both logic hunks are byte-identical.
 # RE-ANCHORED 2026-12-13 for v1.0.3: the import-context hunk gained the new
 # `gateway.relay.obligation_replay` import block (relay reply replay); only the hunk's
 # context lines changed -- the added import and both logic hunks are byte-identical.
@@ -9,7 +13,7 @@
 # RE-ANCHORED 2026-12-02 for v0.23.6: context regenerated from a clean applied tree (upstream
 # reshaped gateway/run_startup.py and session* around the patched hunks). Logic unchanged.
 diff --git a/gateway/run_startup.py b/gateway/run_startup.py
-index 0edbd4d6..a3a07467 100644
+index 2a2e38f..72588ba 100644
 --- a/gateway/run_startup.py
 +++ b/gateway/run_startup.py
 @@ -27,6 +27,7 @@ from gateway.relay.obligation_replay import (
@@ -20,7 +24,7 @@ index 0edbd4d6..a3a07467 100644
  from gateway.restart import (
      DEFAULT_GATEWAY_CRON_DRAIN_TIMEOUT, GATEWAY_FATAL_CONFIG_EXIT_CODE,
      is_foreign_startup_conflict, is_global_startup_conflict,
-@@ -647,6 +648,32 @@ class GatewayStartupMixin:
+@@ -642,6 +643,32 @@ class GatewayStartupMixin:
              marker = entry.last_resume_marked_at or entry.updated_at
              if not _is_fresh_gateway_interruption(marker, window_secs=window):
                  continue
@@ -54,7 +58,7 @@ index 0edbd4d6..a3a07467 100644
              if self._is_session_running(entry.session_key):
                  continue
 diff --git a/gateway/session.py b/gateway/session.py
-index 3b9c367c..d7094555 100644
+index 55ffffa..bd3882f 100644
 --- a/gateway/session.py
 +++ b/gateway/session.py
 @@ -544,6 +544,12 @@ class SessionEntry:
@@ -100,10 +104,10 @@ index 3b9c367c..d7094555 100644
              prompt_pin=sanitize_prompt_pin(data.get("prompt_pin")),
              transport_profile=transport_profile if isinstance(transport_profile, str) and transport_profile else None,
 diff --git a/gateway/session_lifecycle.py b/gateway/session_lifecycle.py
-index 1c417ba9..99eab678 100644
+index 5220b68..c62dcab 100644
 --- a/gateway/session_lifecycle.py
 +++ b/gateway/session_lifecycle.py
-@@ -77,6 +77,37 @@ def auto_continue_freshness_window() -> float:
+@@ -78,6 +78,37 @@ def auto_continue_freshness_window() -> float:
          return float(_AUTO_CONTINUE_FRESHNESS_SECS_DEFAULT)
  
  
@@ -138,10 +142,10 @@ index 1c417ba9..99eab678 100644
 +        return False
 +
 +
- class SessionLifecycleMixin:
+ class SessionLifecycleMixin(SessionStoreHost):
      """SessionStore explicit boundaries and crash-recovery markers."""
  
-@@ -258,15 +289,21 @@ class SessionLifecycleMixin:
+@@ -237,15 +268,21 @@ class SessionLifecycleMixin(SessionStoreHost):
  
      def _persist_turn_marker(
          self, session_key: str, token: Optional[str], started_at: Optional[datetime],
@@ -165,7 +169,7 @@ index 1c417ba9..99eab678 100644
              touched = _now() if started_at is not None else None
              if touched is not None:
                  # Keeps the legacy 120s startup heuristic working for an older binary during a
-@@ -279,6 +316,7 @@ class SessionLifecycleMixin:
+@@ -258,6 +295,7 @@ class SessionLifecycleMixin(SessionStoreHost):
                  return False
              current.active_turn_token = token
              current.active_turn_started_at = started_at
@@ -173,7 +177,7 @@ index 1c417ba9..99eab678 100644
              if touched is not None:
                  current.updated_at = touched
              return True
-@@ -292,7 +330,9 @@ class SessionLifecycleMixin:
+@@ -271,7 +309,9 @@ class SessionLifecycleMixin(SessionStoreHost):
          token = uuid.uuid4().hex
          # Aware UTC, unlike the local wall clock elsewhere: the next process compares it with
          # epoch transcript timestamps and may run in another zone (DST, container vs unit TZ).
@@ -184,7 +188,7 @@ index 1c417ba9..99eab678 100644
  
      def clear_turn_active(self, session_key: str, token: str) -> bool:
          """Compare-and-swap clear an active-turn marker; ``False`` when the entry disappeared or a
-@@ -316,6 +356,21 @@ class SessionLifecycleMixin:
+@@ -295,6 +335,21 @@ class SessionLifecycleMixin(SessionStoreHost):
                  max_age_seconds > 0 and epoch_now - started_at.timestamp() > max_age_seconds
              )
              if not marker_is_stale and not entry.suspended:
@@ -206,7 +210,7 @@ index 1c417ba9..99eab678 100644
                  if entry.resume_pending:
                      # A drain-timeout marker is more specific; keep it.
                      if entry.last_resume_marked_at is None:
-@@ -335,10 +390,12 @@ class SessionLifecycleMixin:
+@@ -314,10 +369,12 @@ class SessionLifecycleMixin(SessionStoreHost):
      def discard_active_turn_markers(self) -> int:
          """Clear orphan turn markers after a verified clean shutdown."""
          def _discard(entry: SessionEntry) -> bool:
