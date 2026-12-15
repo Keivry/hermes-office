@@ -7,8 +7,11 @@ is the **post-upgrade check order** — run it top to bottom after the new image
 - Upstream base: `nousresearch/hermes-agent:v1.0.4` (patch release, tagged 2026-12-14T12:10Z,
   tag commit `3158e0779a`)
   (index digest `sha256:d4d5a7ccb8970eb225a094b96e310c3ab72f7ce271d79e9c54e91b5e7bf2bd7b`)
-- Published image: `ghcr.io/keivry/hermes-office:v1.0.4` (= `:latest`), index digest — filled
-  in after the CI build (see the follow-up commit that appends it below).
+- Published image: `ghcr.io/keivry/hermes-office:v1.0.4` (= `:latest`), index digest
+  `sha256:9d6714c6ff1e6932dd79cc3c1c0b1cb997e35b7ccc76e2747fb96211dc346145`
+  (CI run `49457472924` green 2026-12-15; patch layer pulled back from GHCR: 23/23 files
+  byte-identical to the audited tree, whiteout present; FROM resolved to
+  `nousresearch/hermes-agent:v1.0.4@sha256:d4d5a7cc…bd7b`; 17 `==> Applying` + DONE).
 - Patch roster: **17** (`007, 008, 011, 014, 015, 016, 018, 032, 035, 036, 037, 038, 039, 040,
   043, 044, 045`) — **nothing retired**, **two re-anchored** (011: class-line context, 037:
   signature context), fifteen unchanged at fuzz 0.
