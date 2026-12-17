@@ -8,8 +8,12 @@ top to bottom after the new image is deployed.
 - Upstream base: `nousresearch/hermes-agent:v1.0.6` (tagged 2026-12-16T23:03Z, tag commit
   `bfc3c81caa28`; v1.0.5 tagged 2026-12-16T13:28Z at `e84079c39520`)
   (index digest `sha256:31757ca295c4f050a47c2712bf9f2dcb5bc5d0ce3478c9709aa730d81388638b`)
-- Published image: `ghcr.io/keivry/hermes-office:v1.0.6` (= `:latest`) — see the follow-up
-  commit for the published digest and CI run id.
+- Published image: `ghcr.io/keivry/hermes-office:v1.0.6` (= `:latest`), index digest
+  `sha256:88a3030de58383630812551b75cdbff618b91a3bc4b681369492df2962cc3178`
+  (CI run `49945342629` green 2026-12-17; patch layer `sha256:a14f8355bbbd…` pulled back from
+  GHCR: 23/23 patched `.py` files byte-identical to the audited tree, whiteout
+  `/tmp/.wh.hermes-patches` present; CI log shows 17 `==> Applying` + DONE, Chrome for Testing
+  159.0.8154.107, clawmem 0.43.8, rtk 1.1.0, gh 2.108.0, docling 2.159.1, ppt-master deps ok).
 - Patch roster: **17** (`007, 008, 011, 014, 015, 016, 018, 032, 035, 036, 037, 038, 039, 040,
   043, 044, 045`) — **nothing retired**, **nothing re-anchored** (first sweep with zero
   re-anchors; every patch re-applied at fuzz 0, offset-only drift).
