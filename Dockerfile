@@ -1,48 +1,57 @@
-# Base tag: v1.0.6 — patch release (tagged 2026-12-16T23:03Z, tag commit bfc3c81caa28); the
-# preceding v1.0.5 was tagged the same day at 13:28Z (e84079c39520). Both release bodies are
-# rollups that defer the curated notes to v1.1.0: v1.0.5 is 358 PRs merged since v1.0.4
-# (1,413 non-merge commits, 1,694 files, +67,467 / -12,060, 44 issues closed), v1.0.6 is 246
-# non-merge commits across 511 files and centres on the Hermes Cloud mobile push relay fix
-# (#171223). Measured on the tagged trees: 1,659 non-merge commits between v1.0.4 and v1.0.6.
+# Base tag: v1.0.7 — patch release (tagged 2026-12-18T07:05Z, tag commit 364f6582025d; body
+# date 2026-12-17). Rollup of the 148 PRs merged since v1.0.6: 398 non-merge commits across
+# 925 changed files (+34,855 / -5,160), 32 issues closed. Curated notes are again deferred to
+# v1.1.0. Headline items: desktop ghost-text prompt suggestions (with a setting to turn them
+# off), faster chat opening and session switching in Desktop, Portal chat tabs led by a live
+# status mark, Inkling 2 Mini as a local-runtime option (16 GB GPUs / RTX Sparks), plugins
+# calling Nous Portal through a credentialed provider request, client feeds read from
+# hermes-assets first. The rest of the window is broad hardening/fixes: gateway/cron/mcp/skills
+# fixes, a batch of CodeQL secret-redaction fixes (API key previews/endpoints/tokens no longer
+# logged), and upstream's Dockerfile now builds `--all-extras` (firecrawl/audio-io baked;
+# libportaudio2 added) with Node pinned 26.12.1 -> 26.15.1 (JSON.parse memory-corruption fix).
 #
 # Nothing setup-visible removes a patch target: no cited upstream PR merged (#77100, #85713,
 # #138896, #99680 remain CLOSED-unmerged; #133799, #146765, #109061 are OPEN), and every
-# patch's mechanism is still absent from the tagged source. NO patch needed a re-anchor this
-# sweep: all 17 re-applied at fuzz 0 (offset-only drift; 014 +24/+209, 018 -120/-3, 032 +189,
-# 036 +5/-146, 037 +34..+67, 038 +118/+197, 043 +89, 045 +153). The real apply below confirms
-# all 17 apply in lexicographic order on a pristine v1.0.6 tree with zero .rej/.orig, one
+# patch's mechanism is still absent from the tagged source. ONE patch needed a RE-ANCHOR:
+#   * 039 — approval/write_approval.py gained `_pending_dir()` as the first definition under
+#     "Pending store (file-backed)" (pending-write-id validation hardening), so hunk 1's
+#     trailing context line changed from `def _pending_path` to `def _pending_dir`. Logic
+#     unchanged; the scope block still lands immediately above the Pending store section.
+# The other 16 re-applied at fuzz 0 (offset-only drift; 008 +1/+49, 011 +2/+12, 014 +24/+209,
+# 016 +1, 018 -122/-3, 032 +217, 035 +2/+7, 036 +5/-130, 037 +34..+67, 038 +121/+208,
+# 039 hunk2 +1 & config_defaults -5, 040 -8, 043 +89, 045 +155). The real apply below confirms
+# all 17 apply in lexicographic order on a pristine v1.0.7 tree with zero .rej/.orig, one
 # marker per patch discriminates (0 in the pristine tree, >0 patched; 014 is a deletion patch
 # and asserts the reverse), ruff F821 is clean on every touched file and the 23 touched .py
 # files compile under python 3.14.9.
 #
-# `nousresearch/hermes-agent:v1.0.6` multi-arch index digest
-# sha256:31757ca295c4f050a47c2712bf9f2dcb5bc5d0ce3478c9709aa730d81388638b (read back from the
-# registry over the Docker Hub manifest API: pull token -> HEAD /v2/.../manifests/v1.0.6 with
+# `nousresearch/hermes-agent:v1.0.7` multi-arch index digest
+# sha256:23c880e74ba785f7a6a39455a712bf2a1d4c798d63aa29034919a1464383c68f (read back from the
+# registry over the Docker Hub manifest API: pull token -> HEAD /v2/.../manifests/v1.0.7 with
 # the manifest.list accept header -> docker-content-digest), so this pin and the promoted
 # release image cannot drift apart.
 #
 # Base runtime, read from pm/lock.json of the tagged tree: python 3.14.9 (build 20261021),
-# node v26.12.1, npm 12.2.2, uv 0.13.5, pnpm 12.15.0 -- IDENTICAL to v1.0.4 (pm/lock.json and
-# upstream's Dockerfile are byte-identical across v1.0.4/v1.0.5/v1.0.6; the only pyproject
-# change adds the new hermes_secret_port package to the package list), so every absolute
-# interpreter path inside the volume venvs stays valid. [tool.uv] exclude-newer is STILL
-# "3 days" (the /tmp installs below still bypass it) and SQLITE_AUTOCONF_VERSION is STILL
-# 3530400 (the sqlite CLI pin below is untouched). Config schema is STILL 59 -- the migration
-# registry still ends at (59, _migrate_to_59), so `hermes config migrate` changes no key on
-# this home. No new setup-visible defaults need a migrate.
+# node v26.15.1 (was 26.12.1), npm 12.2.2, uv 0.13.5, pnpm 12.15.0 -- only Node's pinned
+# version moved (pm/lock.json is the only runtime file that changed; python/npm/uv/pnpm are
+# IDENTICAL to v1.0.6), so every absolute Python interpreter path inside the volume venvs
+# stays valid. [tool.uv] exclude-newer is STILL "3 days" (the /tmp installs below still bypass
+# it) and SQLITE_AUTOCONF_VERSION is STILL 3530400 (the sqlite CLI pin below is untouched).
+# Config schema is STILL 59 -- the migration registry still ends at (59, _migrate_to_59), so
+# `hermes config migrate` changes no key on this home. New defaults needing no migrate:
+# terminal.ssh_sync_files True, terminal.ssh_passthrough_env True, display.prompt_suggestions
+# True, and model_catalog.url moved to hermes-assets.nousresearch.com.
 #
-# Component pins: ppt-master v7.1.0 -> v7.2.0 (skill/reference prompt docs only -- 59 changed
-# files, requirements.txt byte-identical, archive top dir ppt-master-7.2.0, same 13k-entry
-# layout), docling 2.159.0 -> 2.159.1 (patch; docling-slim==2.159.1, torch range still
-# >=2.2.2,<3 so torch 2.14.1+cpu / torchvision 0.29.1+cpu stay), gh v2.107.0 -> v2.108.0,
-# Chrome 159.0.8154.59 -> 159.0.8154.107 (CfT last-known-good patch, same 159 major; new zip
-# sha256 76051ef3... pinned below). Unchanged (latest on 2026-12-17): officecli v1.0.165,
-# pdfcpu 0.16.4, bun 1.4.5, clawmem 0.43.8, chrome-devtools-mcp 1.16.0; rtk stays v1.1.0
-# (re-checked v1.4.0 on 2026-12-17: its oss musl binary still SIGILLs, rc=132, on this
-# no-AVX host); LCM_PIN stays 74fada6e (repo main is 31 commits ahead but there is still no
-# new stable release tag).
+# Component pins: ppt-master v7.2.0 -> v7.3.0 (213 changed files; requirements.txt
+# byte-identical; native structural infographic + parametric chart/table engines; 13,454 tree
+# entries), chrome-devtools-mcp 1.16.0 -> 1.17.0, Chrome 159.0.8154.107 -> 159.0.8154.112 (CfT
+# last-known-good patch, same 159 major; new zip sha256 6b10f4a9... pinned below). Unchanged
+# (latest on 2026-12-18): officecli v1.0.165, docling 2.159.1, pdfcpu 0.16.4, bun 1.4.5,
+# clawmem 0.43.8, gh v2.108.0, rtk-hermes 1.2.3; rtk stays v1.1.0 (v1.4.0 still latest, still
+# the no-AVX host caveat); LCM_PIN stays 74fada6e (upstream main is ahead, still no newer
+# stable release tag).
 
-ARG HERMES_AGENT_VERSION=v1.0.6
+ARG HERMES_AGENT_VERSION=v1.0.7
 ARG HERMES_OFFICE_VERSION=${HERMES_AGENT_VERSION}
 FROM nousresearch/hermes-agent:${HERMES_AGENT_VERSION}
 
@@ -50,7 +59,7 @@ ARG DEBIAN_FRONTEND=noninteractive
 ARG OFFICECLI_VERSION=v1.0.165
 ARG OFFICECLI_ASSET=officecli-linux-x64
 ARG OFFICECLI_REPO=iOfficeAI/OfficeCli
-ARG PPT_MASTER_VERSION=v7.2.0
+ARG PPT_MASTER_VERSION=v7.3.0
 ARG PPT_MASTER_ARCHIVE_URL=https://github.com/hugohe3/ppt-master/archive/refs/tags/${PPT_MASTER_VERSION}.tar.gz
 ARG DOCLING_VERSION=2.159.1
 ARG TORCH_CPU_WHL=https://download.pytorch.org/whl/cpu/torch-2.14.1%2Bcpu-cp313-cp313-manylinux_2_28_x86_64.whl#sha256=331fa474e26e428e2e6af1143b2fdab19cee492d7d21897b8899ce1c14755662
@@ -98,9 +107,9 @@ ARG RTK_PLUGIN_PIN=4c5f8a5abdfd7980cba5ef02df86b8efe52c00d6
 # chrome-devtools-mcp publishes no artifact checksum; the SHA256 below is the
 # hash of the exact CfT zip this ARG names, pinned so a silently re-published
 # or region-shifted artifact cannot slip in.
-ARG CHROME_VERSION=159.0.8154.107
-ARG CHROME_SHA256=76051ef38b0273029d6593f9a6667e626dc7b7ae1651d036c62986782777bc6c
-ARG CHROME_DEVTOOLS_MCP_VERSION=1.16.0
+ARG CHROME_VERSION=159.0.8154.112
+ARG CHROME_SHA256=6b10f4a9d82f26bff4c2ad4884f3ff955245de7cd8c9ec0745eee485fdd2f4eb
+ARG CHROME_DEVTOOLS_MCP_VERSION=1.17.0
 ARG GH_VERSION=v2.108.0
 ARG GH_ASSET=gh_2.108.0_linux_amd64.tar.gz
 ARG GH_ASSET_URL=https://github.com/cli/cli/releases/download/${GH_VERSION}/${GH_ASSET}
@@ -308,6 +317,29 @@ RUN uv pip install --python /opt/hermes/.venv/bin/python --no-cache-dir \
 # so its patches live in patches/clawmem/ and are applied against the installed
 # package root by the "ClawMem package patches" step further down. The glob
 # here cannot match them.
+#
+# As of v1.0.7 (2026-12-18 sweep) the roster is still 17 patches: this bump RETIRED NOTHING and
+# RE-ANCHORED ONE (039 -- context only: approval/write_approval.py gained `_pending_dir()` as
+# the first definition under the Pending store section, so hunk 1's trailing context line
+# moved from `def _pending_path` to `def _pending_dir`).
+#   UNCHANGED 16 (007, 008, 011, 014, 015, 016, 018, 032, 035, 036, 037, 038, 040, 043, 044,
+#     045): re-checked against the tag, not the issue tracker -- every cited item is either
+#     CLOSED-not-merged (#77100, #85713, #138896, #99680) or OPEN (#133799, #146765, #109061),
+#     and each patch's discriminator is still absent from the pristine v1.0.7 source (007 0
+#     hits, 008 0, 011 0, 015 0, 016 0, 018 0, 032 0, 035 0, 036 0, 037 0, 038 0, 039 0, 040
+#     creates cron/scheduler_mcp.py, 043's sweep still in tools/mcp/handlers.py, 044 0, 045 0;
+#     014 is a deletion patch and asserts the reverse).
+#   Files this window changed inside the patch surface (7 of 23): agent/auxiliary_client.py
+#     (case-insensitive header merge), agent/chat_completion_helpers.py (reply_held),
+#     approval/write_approval.py (pending-write-id validation), cron/scheduler.py (managed
+#     settings without a user config), gateway/slash_commands.py (/restart viability probe),
+#     hermes_cli/config_defaults.py (ssh_sync_files/ssh_passthrough_env/prompt_suggestions +
+#     model_catalog URL), hermes_constants.py (PROFILE_ID_RE \Z). None touches a patched
+#     mechanism: offsets only, apart from 039's re-anchored context line.
+#   Verified: 17/17 `patch -p1` real-apply in lexicographic order on a pristine v1.0.7 tarball
+#     -> rc=0, fuzz 0 everywhere, zero .rej/.orig; per-patch marker discrimination checked
+#     against the pristine tree; ruff --select F821 clean on every touched file; the 23 touched
+#     .py files py_compile clean under python 3.14.9.
 #
 # As of v1.0.6 (2026-12-17 sweep) the roster is still 17 patches: this bump RETIRED NOTHING and
 # RE-ANCHORED NOTHING (first sweep where every patch re-applied at fuzz 0; offsets only).

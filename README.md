@@ -31,7 +31,7 @@ This repository reuses the same GitHub Actions build/publish pattern as `Keivry/
 - Python virtual environment created at `/opt/tools/ppt-master/.venv`
 - Dependencies installed from `requirements.txt`
 - `libcairo2-dev` + `pkg-config` are included because the current `svglib` dependency chain may pull `rlpycairo` / `pycairo` during install
-- Current pinned version in `Dockerfile`: `v7.2.0`
+- Current pinned version in `Dockerfile`: `v7.3.0`
 
 ### ImageMagick
 - Installed from the distro package as `imagemagick`
@@ -44,7 +44,7 @@ This repository reuses the same GitHub Actions build/publish pattern as `Keivry/
 - Installed in two steps for stability:
   1. install exact pinned CPU wheels for `torch==2.14.1+cpu` and `torchvision==0.29.1+cpu`
   2. install `docling==2.159.1` from the normal Python package index
-- The upstream Hermes base image sets `[tool.uv] exclude-newer` in `/opt/hermes/pyproject.toml` (still 3 days as of `v1.0.6`); the Dockerfile runs uv installs from `/tmp` to bypass that freshness window for docling and other PyPI installs (docling `2.159.1` was uploaded 2026-12-16, inside the window at pin time, so the bypass is what made the pin installable)
+- The upstream Hermes base image sets `[tool.uv] exclude-newer` in `/opt/hermes/pyproject.toml` (still 3 days as of `v1.0.7`); the Dockerfile runs uv installs from `/tmp` to bypass that freshness window for docling and other PyPI installs (docling `2.159.1` was uploaded 2026-12-16, inside the window at pin time, so the bypass is what made the pin installable)
 - Since base `v0.21.6` the base image deliberately keeps `uv` off `PATH` (its PM store resolves the pinned binary for dependency preparation only); the Dockerfile re-exposes that same binary via a `/usr/local/bin/uv` symlink for the build and drops the shim once the tool venvs are assembled, so the published image ships no installer on `PATH`
 - Current image installs the base `docling` package (not the optional VLM extras)
 
@@ -385,8 +385,8 @@ and hoping the version-numbered CfT path matched.
 
 **What ships**
 
-- `/opt/tools/chrome/chrome` — Chrome for Testing `CHROME_VERSION` (default `159.0.8154.107`), unpacked from the official CfT zip, SHA256-verified at build (`CHROME_SHA256`)
-- `/opt/tools/chrome-devtools-mcp/bin/chrome-devtools-mcp` — npm `chrome-devtools-mcp@CHROME_DEVTOOLS_MCP_VERSION` (default `1.16.0`)
+- `/opt/tools/chrome/chrome` — Chrome for Testing `CHROME_VERSION` (default `159.0.8154.112`), unpacked from the official CfT zip, SHA256-verified at build (`CHROME_SHA256`)
+- `/opt/tools/chrome-devtools-mcp/bin/chrome-devtools-mcp` — npm `chrome-devtools-mcp@CHROME_DEVTOOLS_MCP_VERSION` (default `1.17.0`)
 - Both are re-exported as `CHROME_BIN` / `CHROME_DEVTOOLS_MCP_BIN`
 
 Neither path carries a version number, on purpose: that is what made the old

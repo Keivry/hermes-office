@@ -1,3 +1,9 @@
+# RE-ANCHORED 2026-12-18 for v1.0.7: upstream inserted `_pending_dir()` as the first
+# definition under `# --- Pending store (file-backed) ---` (the pending-write-id validation
+# hardening), so hunk 1's trailing context changed from `def _pending_path` to
+# `def _pending_dir`. Logic unchanged; the block still lands immediately above the
+# "Pending store" section.
+#
 # RE-ANCHORED 2026-12-02 for v0.23.6: `tools/write_approval.py` moved to
 # `approval/write_approval.py` and the skill gate now imports `from approval import write_approval`,
 # so both write_approval hunks and the skill_manager_tool context target the new path/line. Logic
@@ -149,7 +155,7 @@ index 76fb14d3..7c0d0451 100644
 +
  # --- Pending store (file-backed) ---
  
- def _pending_path(subsystem: str, pending_id: str) -> Path:
+ def _pending_dir(subsystem: str) -> Path:
 @@ -201,13 +251,26 @@ def _staged(subsystem: str) -> GateDecision:
                                               f"Not yet saved — {where}."))
  
