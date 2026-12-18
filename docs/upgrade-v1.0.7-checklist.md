@@ -8,8 +8,11 @@ deployed.
 - Upstream base: `nousresearch/hermes-agent:v1.0.7` (tagged 2026-12-18T07:05Z, body date
   2026-12-17, tag commit `364f6582025d`)
   (index digest `sha256:23c880e74ba785f7a6a39455a712bf2a1d4c798d63aa29034919a1464383c68f`)
-- Published image: `ghcr.io/keivry/hermes-office:v1.0.7` (= `:latest`) — pending CI
-  at the time this file was written; record the index digest + run ID after publish.
+- Published image: `ghcr.io/keivry/hermes-office:v1.0.7` (= `:latest`), index digest
+  `sha256:eb224939ea9e308988cf5964f2a6e927a157f4801456094d9ad60522424fd131`
+  (CI run `50254333410` green 2026-12-18; CI log shows all 17 `==> Applying` + DONE,
+  Chrome for Testing 159.0.8154.112, clawmem 0.43.8, rtk 1.1.0, gh 2.108.0, docling 2.159.1,
+  ppt-master deps ok, chrome-devtools-mcp 1.17.0).
 - Patch roster: **17** (`007, 008, 011, 014, 015, 016, 018, 032, 035, 036, 037, 038, 039, 040,
   043, 044, 045`) — **nothing retired**, **one re-anchored** (039: hunk 1 trailing context
   line changed from `def _pending_path` to `def _pending_dir` because upstream added
